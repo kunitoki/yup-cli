@@ -1,0 +1,17 @@
+# Builds
+build/
+cmake-build*/
+
+# Fetched sources of a YUP project
+.yup/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Cruft
+.DS_Store
+.vscode/
+.idea/
+.vs/

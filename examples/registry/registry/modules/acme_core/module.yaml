@@ -1,0 +1,3 @@
+name: acme_core
+summary: Shared helpers of the Acme modules
+categories: [utilities]

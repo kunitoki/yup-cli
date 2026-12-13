@@ -1,0 +1,35 @@
+{
+  "index": 1,
+  "name": "acme_knobs",
+  "vendor": { "id": "acme", "name": "Acme Audio", "url": "https://acme.example" },
+  "summary": "Rotary knobs and faders with skeuomorphic and flat looks",
+  "categories": ["widgets"],
+  "keywords": ["knob", "fader", "slider"],
+  "latest": "0.4.2",
+  "links": { "repository": "https://github.com/acme/yup-knobs" },
+  "maintainers": ["octocat", "hubot", "mona"],
+  "readme": "assets/acme_knobs/README.md",
+  "images": {
+    "icon": "assets/acme_knobs/icon.png",
+    "cover": "assets/acme_knobs/cover.jpg"
+  },
+  "versions": [
+    {
+      "version": "0.4.2",
+      "published": "2026-12-13",
+      "source": {
+        "git": "https://github.com/acme/yup-knobs.git",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "subdir": "acme_knobs"
+      },
+      "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "license": "MIT",
+      "yup": ">=2.0, <4",
+      "dependencies": { "yup_gui": null, "acme_core": "^1.0" },
+      "platforms": {
+        "declared": ["mac", "windows", "linux"],
+        "verified": { "mac": ["2.0.1"], "windows": ["2.0.1"] }
+      }
+    }
+  ]
+}

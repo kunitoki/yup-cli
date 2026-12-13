@@ -1,0 +1,97 @@
+{
+  "lockVersion": 1,
+  "generator": "yup 0.1.0",
+  "manifestHash": "sha256-de6dedf636bd3d6db279bb2ac2da27fa39b01873790eff349588d49d9486ef3e",
+  "project": {
+    "name": "Retrace",
+    "version": "1.2.0",
+    "description": "A spectral FM synthesiser",
+    "company": "My Company",
+    "bundleId": "com.mycompany.retrace",
+    "url": "https://example.com",
+    "email": "support@example.com"
+  },
+  "app": {
+    "name": "Retrace",
+    "bundleId": "com.mycompany.retrace.app"
+  },
+  "plugin": {
+    "name": "Retrace Synth",
+    "bundleId": "com.mycompany.retrace.plugin",
+    "code": "Rtrc",
+    "manufacturerCode": "Myco",
+    "isSynth": true,
+    "formats": ["clap", "vst3", "au", "lv2", "standalone"]
+  },
+  "custom": {
+    "productName": "Retrace",
+    "releasePlatforms": ["macos", "windows", "linux"]
+  },
+  "yup": {
+    "source": "git",
+    "version": "2.0.1",
+    "git": "https://github.com/kunitoki/yup.git",
+    "commit": "fe799f81288d893f6288d58f4014be97f149fcfa"
+  },
+  "dependencies": ["yup_gui", "yup_audio_processors", "acme_knobs", "acme_meters", "my_widgets"],
+  "groups": {
+    "test": ["acme_testing"]
+  },
+  "packages": [
+    {
+      "name": "acme_core",
+      "vendor": "acme",
+      "version": "1.0.1",
+      "source": "registry",
+      "registry": "default",
+      "git": "https://github.com/kunitoki/yup-marketplace.git",
+      "commit": "89abcdef0123456789abcdef0123456789abcdef",
+      "subdir": "hosted/acme_core",
+      "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "dependencies": []
+    },
+    {
+      "name": "acme_knobs",
+      "vendor": "acme",
+      "version": "0.4.2",
+      "source": "registry",
+      "registry": "default",
+      "git": "https://github.com/acme/yup-knobs.git",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "subdir": "acme_knobs",
+      "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "dependencies": ["acme_core", "yup_gui"]
+    },
+    {
+      "name": "acme_meters",
+      "vendor": "acme",
+      "version": "1.1.0",
+      "source": "git",
+      "git": "https://github.com/acme/meters.git",
+      "commit": "456789abcdef0123456789abcdef0123456789ab",
+      "subdir": "acme_meters",
+      "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "dependencies": ["yup_gui"]
+    },
+    {
+      "name": "acme_testing",
+      "vendor": "acme",
+      "version": "1.0.0",
+      "source": "registry",
+      "registry": "default",
+      "git": "https://github.com/acme/yup-testing.git",
+      "commit": "cdef0123456789abcdef0123456789abcdef0123",
+      "subdir": "acme_testing",
+      "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "dependencies": []
+    },
+    {
+      "name": "my_widgets",
+      "vendor": "mycompany",
+      "version": "0.1.0",
+      "source": "path",
+      "path": "../my_widgets",
+      "dependencies": ["yup_gui"]
+    }
+  ]
+}

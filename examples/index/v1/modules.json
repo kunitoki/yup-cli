@@ -1,0 +1,17 @@
+{
+  "index": 1,
+  "modules": [
+    {
+      "name": "acme_knobs",
+      "vendor": "acme",
+      "summary": "Rotary knobs and faders with skeuomorphic and flat looks",
+      "categories": ["widgets"],
+      "keywords": ["knob", "fader", "slider"],
+      "latest": "0.4.2",
+      "yup": ">=2.0, <4",
+      "platforms": ["mac", "windows", "linux"],
+      "license": "MIT",
+      "updated": "2026-12-13"
+    }
+  ]
+}

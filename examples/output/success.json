@@ -1,0 +1,8 @@
+{
+  "schema": "yup.cli/1",
+  "command": "add",
+  "ok": true,
+  "data": { "added": [{ "name": "acme_knobs", "version": "0.4.2" }] },
+  "warnings": [{ "code": "yanked", "message": "acme_core 1.0.0 is yanked: use 1.0.1" }],
+  "error": null
+}

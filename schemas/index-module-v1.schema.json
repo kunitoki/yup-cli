@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "index/v1/modules/<name>.json",
+  "description": "Everything an index knows about one module, version 1.",
+  "type": "object",
+  "required": ["index", "name", "vendor", "summary", "categories", "versions"],
+  "additionalProperties": false,
+  "properties": {
+    "index": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "vendor": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "url": { "type": "string" }
+      }
+    },
+    "summary": { "type": "string", "minLength": 1 },
+    "categories": { "type": "array", "items": { "type": "string" } },
+    "keywords": { "type": "array", "items": { "type": "string" } },
+    "latest": { "type": "string", "minLength": 1 },
+    "links": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "homepage": { "type": "string" },
+        "repository": { "type": "string" },
+        "documentation": { "type": "string" }
+      }
+    },
+    "maintainers": { "type": "array", "items": { "type": "string" } },
+    "readme": { "type": "string", "pattern": "^assets/" },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "icon": { "type": "string", "pattern": "^assets/" },
+        "cover": { "type": "string", "pattern": "^assets/" },
+        "screenshots": { "type": "array", "items": { "type": "string", "pattern": "^assets/" } }
+      }
+    },
+    "deprecated": { "type": "string", "minLength": 1 },
+    "versions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["version", "published", "source", "treeHash", "license", "yup", "dependencies", "platforms"],
+        "additionalProperties": false,
+        "properties": {
+          "version": { "type": "string", "minLength": 1 },
+          "published": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "source": {
+            "type": "object",
+            "required": ["git", "commit", "subdir"],
+            "additionalProperties": false,
+            "properties": {
+              "git": { "type": "string", "minLength": 1 },
+              "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+              "subdir": { "type": "string", "minLength": 1 }
+            }
+          },
+          "treeHash": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+          "license": { "type": "string", "minLength": 1 },
+          "yup": { "type": "string", "minLength": 1 },
+          "dependencies": {
+            "type": "object",
+            "additionalProperties": { "type": ["string", "null"] }
+          },
+          "platforms": {
+            "type": "object",
+            "required": ["declared", "verified"],
+            "additionalProperties": false,
+            "properties": {
+              "declared": {
+                "type": "array",
+                "items": { "enum": ["mac", "ios", "windows", "linux", "android", "wasm"] }
+              },
+              "verified": {
+                "type": "object",
+                "propertyNames": { "enum": ["mac", "ios", "windows", "linux", "android", "wasm"] },
+                "additionalProperties": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "yanked": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

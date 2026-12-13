@@ -1,0 +1,73 @@
+# Builds the tool on every desktop platform and runs its command line tests, and checks that the
+# schemas and the examples of the formats agree.
+
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  formats:
+    name: Schemas and examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Check the examples
+        run: |
+          python -m pip install jsonschema pyyaml
+          python tools/check_examples.py
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            binary: build/yup
+          - name: Linux
+            os: ubuntu-latest
+            binary: build/yup
+          - name: Windows
+            os: windows-latest
+            binary: build/Release/yup.exe
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+
+      - name: Build the tool
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Test the tool
+        run: |
+          python -m pip install jsonschema
+          python tests/test_cli.py ${{ matrix.binary }}

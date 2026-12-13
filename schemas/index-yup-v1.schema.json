@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "index/v1/yup.json",
+  "description": "The releases of the framework and the modules each provides, version 1.",
+  "type": "object",
+  "required": ["index", "repository", "releases"],
+  "additionalProperties": false,
+  "properties": {
+    "index": { "const": 1 },
+    "repository": { "type": "string", "minLength": 1 },
+    "releases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["version", "tag", "commit", "modules"],
+        "additionalProperties": false,
+        "properties": {
+          "version": { "type": "string", "minLength": 1 },
+          "tag": { "type": "string", "minLength": 1 },
+          "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "modules": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+          }
+        }
+      }
+    }
+  }
+}

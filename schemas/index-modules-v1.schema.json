@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "index/v1/modules.json",
+  "description": "One compact entry per module of an index, for search, version 1.",
+  "type": "object",
+  "required": ["index", "modules"],
+  "additionalProperties": false,
+  "properties": {
+    "index": { "const": 1 },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "vendor", "summary", "categories", "latest", "yup", "platforms", "license", "updated"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "vendor": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "categories": { "type": "array", "items": { "type": "string" } },
+          "keywords": { "type": "array", "items": { "type": "string" } },
+          "latest": { "type": "string", "minLength": 1 },
+          "yup": { "type": "string", "minLength": 1 },
+          "platforms": {
+            "type": "array",
+            "items": { "enum": ["mac", "ios", "windows", "linux", "android", "wasm"] }
+          },
+          "license": { "type": "string", "minLength": 1 },
+          "updated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "deprecated": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

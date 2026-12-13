@@ -1,0 +1,267 @@
+# Command line interface (v1)
+
+`yup` is one self-contained binary. It manages the manifest and the lock of a
+project ([manifest-and-lock.md](manifest-and-lock.md)), talks to the registry and
+wraps CMake. It is written to be driven by people and by programs alike.
+
+## Principles
+
+- **Same result for people and programs.** Every command has a `--json` output
+  with a stable shape. Results go to stdout, progress and diagnostics to stderr.
+- **Never blocks.** A prompt appears only on a terminal. Everything a prompt
+  asks for has an option.
+- **Says what it will do.** Commands that change files or the network take
+  `--dry-run`.
+- **Idempotent.** Running a command twice gives the same state and exit code.
+- **Stable contracts.** Exit codes, error codes and JSON shapes only change with
+  the major version of the CLI.
+
+## Global options
+
+They can be given before or after the command.
+
+| Option | Meaning |
+| --- | --- |
+| `--json` | Print one JSON document on stdout instead of text. |
+| `--directory <dir>`, `-C <dir>` | Run as if started in that folder. |
+| `--quiet`, `-q` | Only print results and errors. |
+| `--verbose`, `-v` | Print what is run and fetched. |
+| `--color <auto\|always\|never>` | Colors on stderr and stdout. `auto` uses them on a terminal. |
+| `--no-input` | Never prompt. |
+| `--offline` | Never use the network: only caches and what is already fetched. |
+| `--help`, `-h` | Help for the command. |
+| `--version`, `-V` | Same as `yup version`. |
+
+The project is found by walking up from the working folder to the first
+`yup.yaml`.
+
+## Environment
+
+| Variable | Meaning |
+| --- | --- |
+| `YUP_HOME` | Caches and configuration. Defaults to `~/.yup`. |
+| `YUP_REGISTRY` | Base URL of the default registry index. |
+| `YUP_OFFLINE` | `1` is `--offline`. |
+| `YUP_NO_INPUT`, `CI` | Set is `--no-input`. |
+| `NO_COLOR` | Set is `--color never`. |
+| `YUP_GIT`, `YUP_CMAKE` | The `git` and `cmake` executables to run. |
+
+`YUP_HOME` holds `cache/git` (bare clones, shared by every project),
+`cache/index` (registry indexes with their ETags) and `cache/templates`.
+
+## Prompts
+
+A command prompts only when stdin and stdout are terminals and none of `--json`,
+`--no-input`, `YUP_NO_INPUT` and `CI` is given. Otherwise a missing value is a
+`usage` error that names the option to pass.
+
+## Exit codes
+
+One error code per exit code.
+
+| Exit | Error code | Meaning |
+| --- | --- | --- |
+| 0 | - | Success. |
+| 1 | `internal` | A bug in the CLI, or a failure with no better code. |
+| 2 | `usage` | Unknown command or option, missing or invalid argument. |
+| 3 | `manifest_invalid` | `yup.yaml` or `yup.lock` is missing, unreadable or invalid. |
+| 4 | `resolution_failed` | No set of versions satisfies the manifest. |
+| 5 | `network` | A registry or a repository cannot be reached, or `--offline` lacks what is needed. |
+| 6 | `integrity` | A commit or a tree hash is not the locked one. |
+| 7 | `lock_stale` | The lock does not match the manifest and `--locked` forbids changing it. |
+| 8 | `toolchain_missing` | `git`, `cmake`, a compiler or an SDK is missing. |
+| 9 | `build_failed` | CMake, the build or the tests failed. |
+| 10 | `not_found` | A module, version, template or project does not exist. |
+| 11 | `auth` | Missing or refused credentials. |
+| 12 | `validation_failed` | `module check` or `registry validate` found errors. |
+
+## JSON output
+
+With `--json` a command prints exactly one JSON document followed by a newline,
+whether it succeeds or fails. Schema:
+[`cli-output-v1.schema.json`](../../schemas/cli-output-v1.schema.json).
+
+```json
+{
+  "schema": "yup.cli/1",
+  "command": "add",
+  "ok": true,
+  "data": { "added": [{ "name": "acme_knobs", "version": "0.4.2" }] },
+  "warnings": [],
+  "error": null
+}
+```
+
+```json
+{
+  "schema": "yup.cli/1",
+  "command": "add",
+  "ok": false,
+  "data": null,
+  "warnings": [],
+  "error": {
+    "code": "not_found",
+    "exit": 10,
+    "message": "no module named 'acme_knob' in the registry",
+    "hint": "did you mean 'acme_knobs'?"
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `schema` | `yup.cli/1`. The number changes with an incompatible change of the envelope. |
+| `command` | The command that ran, such as `module new`. Empty when none was recognised. |
+| `ok` | Whether it succeeded. The exit code is `0` exactly when it is `true`. |
+| `data` | The result, an object. `null` on failure. |
+| `warnings` | A list of `{ "code", "message" }`. |
+| `error` | `null` on success. Otherwise `code` and `exit` from the table above, a `message`, and optionally a `hint` and `details`. |
+
+Without `--json`, an error is printed on stderr as `error: <message>` followed by
+`hint: <hint>`.
+
+The `data` of each command is documented with the command and printed by
+`yup schema`.
+
+## Commands
+
+### Project
+
+| Command | Does |
+| --- | --- |
+| `yup new <name>` | Creates a project in `./<name>` from a template, pins the framework, writes the manifest, the lock and the bootstrap. |
+| `yup init` | Adds a manifest, a lock and the bootstrap to an existing CMake project. |
+| `yup add <module>[@<range>]...` | Adds dependencies, resolves and fetches them. |
+| `yup remove <module>...` | Removes dependencies, and the packages nothing needs any more. |
+| `yup update [<name>...]` | Moves locked versions to the newest the manifest allows. `yup update yup` moves the framework. |
+| `yup sync` | Makes the lock, `.yup/` and the bootstrap match the manifest. |
+| `yup list` | Lists the framework and every package with its version and source. |
+| `yup tree` | Shows the dependency graph. |
+| `yup why <module>` | Shows what requires a module, and with which ranges. |
+| `yup outdated` | Lists newer versions, allowed by the manifest or not. |
+| `yup vendor` | Copies the locked packages into the project, so that it builds offline. |
+
+Options:
+
+- `new`: `--template <name\|url\|path>` (`app-plugin` by default), `--yup <range\|path>`,
+  `--dir <dir>`, `--company`, `--bundle-id`, `--description`, `--no-git`, `--no-sync`.
+- `add`: `--git <url>` with `--rev`, `--tag` or `--branch`, and `--subdir`; `--path <dir>`;
+  `--registry <name>`; `--group <name>`.
+- `remove`: `--group <name>`.
+- `sync`: `--locked` fails with `lock_stale` instead of changing the lock, for CI;
+  `--verify` hashes every fetched package again.
+- `new`, `init`, `add`, `remove`, `update`, `sync`, `vendor`: `--dry-run`.
+
+### Metadata
+
+| Command | Does |
+| --- | --- |
+| `yup metadata` | Prints the whole resolved project: manifest, lock and the folders in use. |
+| `yup get <key>` | Prints one value, with a dotted key such as `project.version`. |
+| `yup set <key> <value>` | Changes one value of the manifest and refreshes the lock. |
+
+### Registry
+
+| Command | Does |
+| --- | --- |
+| `yup search <words>...` | Searches names, summaries and keywords. `--category`, `--platform`, `--limit`. |
+| `yup info <module>[@<version>]` | Shows a module: versions, framework range, platforms, dependencies, links. |
+| `yup registry validate [<dir>]` | Checks a registry checkout. `--base <ref>` checks only what changed since that ref, with the rules for changes. |
+| `yup registry build-index [<dir>] --output <dir>` | Writes the static index of a registry. |
+
+### Modules
+
+| Command | Does |
+| --- | --- |
+| `yup module new <name>` | Creates a module folder: master header with its declaration, source, tests and manifest. |
+| `yup module check [<dir>]` | Checks the layout, the declaration and the manifest of a module. |
+| `yup publish [<dir>]` | Writes the registry entry of the current version and opens the pull request. `--hosted` puts the sources in the registry. `--dry-run` prints the files instead. |
+| `yup yank <module>@<version>` | Opens the pull request that yanks a version. `--reason <text>`, `--undo`. |
+
+`publish` and `yank` use the `gh` command when it is there. Without it they
+print the files to add and the steps to follow.
+
+### Build
+
+Thin wrappers over CMake, for one command that works on every platform. A project
+never needs them: `cmake` on its own builds it.
+
+| Command | Does |
+| --- | --- |
+| `yup configure` | Runs `sync --locked`, then configures into `build/<platform>`. `--platform`, `--generator`, and CMake arguments after `--`. |
+| `yup build` | Builds. `--config <name>`, `--target <name>`. Configures first when needed. |
+| `yup run` | Builds and runs a target, with its arguments after `--`. |
+| `yup test` | Builds and runs the tests, with CTest arguments after `--`. |
+| `yup clean` | Removes `build/`. `--all` also removes `.yup/`. |
+| `yup doctor` | Checks CMake, git, compilers and the optional SDKs, and says how to fix what is missing. |
+
+### Tool
+
+| Command | Does |
+| --- | --- |
+| `yup help [<command>]` | Usage. With `--json`, the whole command tree, the global options and the exit codes. |
+| `yup version` | The version of the CLI. |
+| `yup schema [<name>]` | Prints a JSON Schema: `manifest`, `lock`, `output`, `template`, or the `data` of a command. |
+| `yup completions <shell>` | Prints a completion script for `bash`, `zsh`, `fish` or `powershell`. |
+| `yup mcp` | Serves the commands as MCP tools over stdio. |
+| `yup self update` | Replaces the binary with the latest release, after verifying it. `--version <version>`. |
+| `yup cache dir`, `yup cache clean` | Shows or empties `YUP_HOME/cache`. |
+
+## For agents
+
+- `yup help --json` describes every command, option and exit code, so a program
+  learns the tool without parsing help text.
+- `yup metadata --json` gives the state of a project in one call.
+- `yup mcp` exposes each command as a tool named after it (`yup_add`,
+  `yup_module_check`). The input schema is the options of the command, the result
+  is the JSON document above. Commands that change files say so in their
+  annotations.
+- `yup new` writes an `AGENTS.md` in the project that explains this workflow.
+
+## Templates
+
+`yup new` copies a template and fills it in. A template is a real, buildable
+project with a `template.yaml` at its root. Schema:
+[`template-v1.schema.json`](../../schemas/template-v1.schema.json).
+
+```yaml
+template: 1
+
+variants:
+  app-plugin:
+    summary: A standalone application and an audio plugin from one source tree
+    default: true
+  app:
+    summary: A standalone application
+    exclude: [source/plugin, tests/test_Plugin*.cpp]
+    remove: [plugin]
+  plugin:
+    summary: An audio plugin
+    exclude: [source/app]
+    remove: [app]
+
+exclude: [template.yaml, .github/workflows/template.yml]
+
+replace:
+  - from: YupTemplate
+    to: "{project.name}"
+  - from: YUP Template
+    to: "{custom.productName}"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `template` | Format version, `1`. |
+| `variants` | What `--template <name>` selects. Each has a `summary`, and optionally `root` (the folder to copy, the repository root by default), `exclude` (globs not copied), `remove` (manifest sections dropped) and `default`. |
+| `exclude` | Globs never copied, for every variant. |
+| `replace` | Literal strings replaced in the text files that were copied. `{section.key}` is a value of the new manifest. |
+
+Since the manifest holds the metadata, creating a project is: copy the variant,
+write the values given on the command line into its `yup.yaml`, replace the
+strings, then `yup sync`.
+
+- `--template <name>` takes the variant from `https://github.com/kunitoki/yup-template.git`,
+  at the branch `yup-<major>` of the framework being pinned, or the default branch
+  when there is none.
+- `--template <url>[#<ref>]` and `--template <path>` take it from any repository
+  or folder, with `:<variant>` appended to choose one.

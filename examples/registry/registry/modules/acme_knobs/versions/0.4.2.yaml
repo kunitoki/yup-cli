@@ -1,0 +1,12 @@
+version: 0.4.2
+source:
+  git: https://github.com/acme/yup-knobs.git
+  commit: 0123456789abcdef0123456789abcdef01234567
+  subdir: acme_knobs
+treeHash: sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b
+license: MIT
+yup: ">=2.0, <4"
+dependencies:
+  yup_gui:
+  acme_core: ^1.0
+platforms: [mac, windows, linux]

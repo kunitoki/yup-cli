@@ -1,0 +1,12 @@
+{
+  "index": 1,
+  "repository": "https://github.com/kunitoki/yup.git",
+  "releases": [
+    {
+      "version": "2.0.1",
+      "tag": "v2.0.1",
+      "commit": "fe799f81288d893f6288d58f4014be97f149fcfa",
+      "modules": ["yup_core", "yup_events", "yup_gui", "yup_audio_processors", "zlib"]
+    }
+  ]
+}

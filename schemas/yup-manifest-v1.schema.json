@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yup.yaml",
+  "description": "The manifest of a YUP project or module, version 1.",
+  "type": "object",
+  "required": ["manifest", "yup"],
+  "additionalProperties": false,
+  "properties": {
+    "manifest": { "const": 1 },
+    "project": { "$ref": "#/$defs/project" },
+    "module": { "$ref": "#/$defs/module" },
+    "app": { "$ref": "#/$defs/section" },
+    "plugin": { "$ref": "#/$defs/section" },
+    "custom": { "$ref": "#/$defs/section" },
+    "yup": { "$ref": "#/$defs/framework" },
+    "dependencies": { "$ref": "#/$defs/dependencies" },
+    "groups": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/dependencies" }
+    },
+    "registries": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["project"],
+      "not": { "required": ["module"] }
+    },
+    {
+      "required": ["module"],
+      "not": {
+        "anyOf": [
+          { "required": ["project"] },
+          { "required": ["app"] },
+          { "required": ["plugin"] },
+          { "required": ["custom"] }
+        ]
+      },
+      "properties": {
+        "yup": { "required": ["version"] }
+      }
+    }
+  ],
+  "$defs": {
+    "range": {
+      "description": "A version range. A YAML number such as 0.4 is not accepted: quote it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+    },
+    "scalar": { "type": ["string", "number", "boolean"] },
+    "project": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "version": { "$ref": "#/$defs/version" },
+        "description": { "type": "string" },
+        "company": { "type": "string" },
+        "bundleId": { "type": "string" },
+        "url": { "type": "string" },
+        "email": { "type": "string" }
+      }
+    },
+    "section": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]*$" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/scalar" },
+          { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+        ]
+      }
+    },
+    "framework": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["version"],
+          "additionalProperties": false,
+          "properties": { "version": { "$ref": "#/$defs/range" } }
+        },
+        {
+          "type": "object",
+          "required": ["git"],
+          "additionalProperties": false,
+          "properties": {
+            "git": { "type": "string", "minLength": 1 },
+            "rev": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 },
+            "branch": { "type": "string", "minLength": 1 }
+          },
+          "not": {
+            "anyOf": [
+              { "required": ["rev", "tag"] },
+              { "required": ["rev", "branch"] },
+              { "required": ["tag", "branch"] }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": { "path": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/dependency" }
+    },
+    "dependency": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/range" },
+        {
+          "type": "object",
+          "required": ["version"],
+          "additionalProperties": false,
+          "properties": {
+            "version": { "$ref": "#/$defs/range" },
+            "registry": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["git"],
+          "additionalProperties": false,
+          "properties": {
+            "git": { "type": "string", "minLength": 1 },
+            "rev": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 },
+            "branch": { "type": "string", "minLength": 1 },
+            "subdir": { "type": "string", "minLength": 1 }
+          },
+          "not": {
+            "anyOf": [
+              { "required": ["rev", "tag"] },
+              { "required": ["rev", "branch"] },
+              { "required": ["tag", "branch"] }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": { "path": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "module": {
+      "type": "object",
+      "required": ["summary", "categories", "platforms"],
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["audio", "dsp", "midi", "plugins", "graphics", "gui", "widgets", "3d", "data", "network", "scripting", "ai", "platform", "utilities"]
+          }
+        },
+        "keywords": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["mac", "ios", "windows", "linux", "android", "wasm"] }
+        },
+        "homepage": { "type": "string" },
+        "repository": { "type": "string" },
+        "documentation": { "type": "string" },
+        "readme": { "type": "string" },
+        "images": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "icon": { "type": "string" },
+            "cover": { "type": "string" },
+            "screenshots": { "type": "array", "maxItems": 4, "items": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

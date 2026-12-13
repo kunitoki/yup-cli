@@ -1,0 +1,40 @@
+manifest: 1
+
+project:
+  name: Retrace
+  version: 1.2.0
+  description: A spectral FM synthesiser
+  company: My Company
+  bundleId: com.mycompany.retrace
+  url: https://example.com
+  email: support@example.com
+
+app:
+  name: Retrace
+  bundleId: com.mycompany.retrace.app
+
+plugin:
+  name: Retrace Synth
+  bundleId: com.mycompany.retrace.plugin
+  code: Rtrc
+  manufacturerCode: Myco
+  isSynth: true
+  formats: [clap, vst3, au, lv2, standalone]
+
+custom:
+  productName: Retrace
+  releasePlatforms: [macos, windows, linux]
+
+yup:
+  version: ^2.0
+
+dependencies:
+  yup_gui:
+  yup_audio_processors:
+  acme_knobs: ^0.4
+  acme_meters: { git: https://github.com/acme/meters.git, tag: v1.1.0, subdir: acme_meters }
+  my_widgets: { path: ../my_widgets }
+
+groups:
+  test:
+    acme_testing: ^1.0

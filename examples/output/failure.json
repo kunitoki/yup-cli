@@ -1,0 +1,13 @@
+{
+  "schema": "yup.cli/1",
+  "command": "add",
+  "ok": false,
+  "data": null,
+  "warnings": [],
+  "error": {
+    "code": "not_found",
+    "exit": 10,
+    "message": "no module named 'acme_knob' in the registry",
+    "hint": "did you mean 'acme_knobs'?"
+  }
+}

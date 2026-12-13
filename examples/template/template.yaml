@@ -1,0 +1,22 @@
+template: 1
+
+variants:
+  app-plugin:
+    summary: A standalone application and an audio plugin from one source tree
+    default: true
+  app:
+    summary: A standalone application
+    exclude: [source/plugin, tests/test_Plugin*.cpp]
+    remove: [plugin]
+  plugin:
+    summary: An audio plugin
+    exclude: [source/app]
+    remove: [app]
+
+exclude: [template.yaml, .github/workflows/template.yml]
+
+replace:
+  - from: YupTemplate
+    to: "{project.name}"
+  - from: YUP Template
+    to: "{custom.productName}"

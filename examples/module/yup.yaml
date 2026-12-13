@@ -1,0 +1,18 @@
+manifest: 1
+
+module:
+  summary: Rotary knobs and faders with skeuomorphic and flat looks
+  categories: [widgets]
+  keywords: [knob, fader, slider]
+  platforms: [mac, windows, linux, ios, android, wasm]
+  repository: https://github.com/acme/yup-knobs
+  images:
+    icon: docs/icon.png
+    cover: docs/cover.jpg
+
+yup:
+  version: ">=2.0, <4"
+
+dependencies:
+  yup_gui:
+  acme_core: ^1.0

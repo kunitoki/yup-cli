@@ -1,0 +1,7 @@
+version: 1.0.1
+source:
+  hosted: true
+treeHash: sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b
+license: ISC
+yup: ">=2.0"
+platforms: [mac, ios, windows, linux, android, wasm]

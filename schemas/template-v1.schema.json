@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "template.yaml",
+  "description": "What 'yup new' reads at the root of a project template, version 1.",
+  "type": "object",
+  "required": ["template", "variants"],
+  "additionalProperties": false,
+  "properties": {
+    "template": { "const": 1 },
+    "variants": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["summary"],
+        "additionalProperties": false,
+        "properties": {
+          "summary": { "type": "string", "minLength": 1 },
+          "default": { "type": "boolean" },
+          "root": { "type": "string", "minLength": 1 },
+          "exclude": { "$ref": "#/$defs/globs" },
+          "remove": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "enum": ["app", "plugin", "custom"] }
+          }
+        }
+      }
+    },
+    "exclude": { "$ref": "#/$defs/globs" },
+    "replace": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "globs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

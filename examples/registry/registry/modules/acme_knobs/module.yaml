@@ -1,0 +1,9 @@
+name: acme_knobs
+summary: Rotary knobs and faders with skeuomorphic and flat looks
+categories: [widgets]
+keywords: [knob, fader, slider]
+repository: https://github.com/acme/yup-knobs
+maintainers: [mona]
+images:
+  icon: images/icon.png
+  cover: images/cover.jpg

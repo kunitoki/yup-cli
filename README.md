@@ -1,0 +1,72 @@
+# yup
+
+The command line tool of [YUP](https://github.com/kunitoki/yup): it creates and
+manages YUP projects and their modules, cargo style.
+
+```sh
+yup new MySynth --template plugin     # a project, with the framework pinned
+yup add acme_knobs                    # a module from the marketplace
+yup build
+```
+
+It is one self-contained binary, written in C++ on YUP itself, and built to be
+driven by people and by programs: every command has a `--json` output, stable
+exit codes and no prompt unless it runs on a terminal.
+
+The rule that keeps it simple: **the CLI resolves, CMake builds.** `yup` turns
+`yup.yaml` into a pinned `yup.lock`, and one CMake file committed in the project
+builds from that lock. A fresh clone builds with only CMake and git.
+
+## Status
+
+Early. The formats are specified and the tool has its skeleton:
+
+| Area | State |
+| --- | --- |
+| Formats: manifest, lock, registry, index, output | Specified, with schemas and checked examples |
+| `help`, `version`, global options, `--json`, exit codes | Implemented |
+| Projects: `new`, `init`, `add`, `remove`, `sync`, ... | Next |
+| Registry, publishing, build wrappers, `mcp` | Later |
+
+## Design
+
+- [Manifest and lock](docs/design/manifest-and-lock.md) - `yup.yaml`, `yup.lock`,
+  version ranges, hashes and the CMake bootstrap.
+- [Command line interface](docs/design/cli.md) - commands, global options, JSON
+  output, exit codes and templates.
+- [Registry and index](docs/design/registry-and-index.md) - what
+  [yup-marketplace](https://github.com/kunitoki/yup-marketplace) holds, its rules
+  and the static index generated from it.
+
+[`schemas/`](schemas) has a JSON Schema for every format and [`examples/`](examples)
+one or more documents for each.
+
+## Building
+
+Needs CMake 3.31 or later, a C++20 compiler, git and [`just`](https://github.com/casey/just).
+The tests need [`uv`](https://docs.astral.sh/uv/).
+
+```sh
+just build      # fetches YUP at the pinned commit and builds build/yup
+just test       # builds, then runs tests/test_cli.py against the binary
+just check      # checks the schemas against the examples
+just run help
+```
+
+`YUP_PATH=../yup just build` builds with a local checkout of YUP instead of
+fetching it. The pinned commit is `YUP_CLI_YUP_COMMIT` in `CMakeLists.txt`.
+
+## Layout
+
+```
+source/         the tool
+tests/          command line tests, run against the built binary
+docs/design/    the specifications
+schemas/        JSON Schemas of the formats
+examples/       documents in each format, checked against the schemas
+tools/          scripts used while developing
+```
+
+## License
+
+ISC, like YUP. See [LICENSE](LICENSE).

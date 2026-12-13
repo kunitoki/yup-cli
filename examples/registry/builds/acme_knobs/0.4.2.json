@@ -1,0 +1,9 @@
+{
+  "module": "acme_knobs",
+  "version": "0.4.2",
+  "results": [
+    { "platform": "mac", "yup": "2.0.1", "ok": true, "date": "2026-12-13" },
+    { "platform": "windows", "yup": "2.0.1", "ok": true, "date": "2026-12-13" },
+    { "platform": "linux", "yup": "2.0.1", "ok": false, "date": "2026-12-13", "run": "https://github.com/kunitoki/yup-marketplace/actions/runs/1" }
+  ]
+}
