@@ -346,13 +346,13 @@ CliOutcome<Package> resolvePackage (const File& root, const CliDependency& wante
             if (const auto files = listCliTreeFiles (source); files.failed())
                 return makeError (CliErrorCode::validationFailed, wanted.name + ": " + files.getErrorMessage());
 
-            folder.deleteRecursively();
+            deleteCliFolder (folder);
 
             if (! source.copyDirectoryTo (folder))
                 return makeError (CliErrorCode::internal, "can't copy " + wanted.name + " into " + folder.getFullPathName());
 
-            folder.getChildFile (".git").deleteRecursively();
-            checkout.deleteRecursively();
+            deleteCliFolder (folder.getChildFile (".git"));
+            deleteCliFolder (checkout);
             package.wasFetched = true;
         }
 

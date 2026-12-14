@@ -1054,7 +1054,8 @@ class ProjectTests(ProjectTestCase):
 
         document = self.add("acme_gain", "--git", str(repository), "--tag", "v1.2.3", "--subdir", "acme_gain")
         self.assertEqual(document["data"]["fetched"], ["acme_gain"])
-        self.assertTrue(self.manifest().endswith(f'  acme_gain: {{ git: "{repository}", tag: v1.2.3, subdir: acme_gain }}\n'))
+        quoted = str(repository).replace("\\", "\\\\")  # A path of Windows has its backslashes escaped between quotes
+        self.assertTrue(self.manifest().endswith(f'  acme_gain: {{ git: "{quoted}", tag: v1.2.3, subdir: acme_gain }}\n'), self.manifest())
         self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]), (commit, "refs/tags/v1.2.3"))
 
     def test_add_keeps_the_comments_and_the_layout_of_the_manifest(self):

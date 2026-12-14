@@ -63,6 +63,14 @@ std::vector<CliGitTag> parseReferences (const String& output)
 
 //==============================================================================
 
+bool deleteCliFolder (const File& folder)
+{
+    if (folder.isDirectory())
+        folder.setReadOnly (false, true);
+
+    return folder.deleteRecursively();
+}
+
 bool isCliGitAvailable()
 {
     return runCliGit ({ "--version" }).wasOk();
@@ -131,7 +139,7 @@ bool isCliGitCommit (const String& text)
 
 Result checkoutCliGitCommit (const String& repository, const String& commit, const File& folder)
 {
-    folder.deleteRecursively();
+    deleteCliFolder (folder);
 
     if (const auto created = folder.createDirectory(); created.failed())
         return created;

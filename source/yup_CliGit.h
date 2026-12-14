@@ -26,13 +26,19 @@
 #include <vector>
 
 //==============================================================================
+/** Deletes a folder with everything in it, and tells whether it is gone.
+
+    Unlike File::deleteRecursively, it deletes the read-only files git writes in a repository, which Windows refuses to delete.
+*/
+bool deleteCliFolder (const yup::File& folder);
+
 /** A folder that is deleted with what is in it when it goes out of scope, unless it is set to no folder before. */
 struct CliScopedFolder
 {
     ~CliScopedFolder()
     {
         if (folder != yup::File())
-            folder.deleteRecursively();
+            deleteCliFolder (folder);
     }
 
     /** A folder of the temporary files of the machine that nothing else uses. It is not created. */
