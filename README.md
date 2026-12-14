@@ -64,8 +64,8 @@ repositories; the registry comes next:
 | Registry: `registry validate` and `registry build-index` | Implemented |
 | Registry modules in projects: the resolver and the index over HTTP with a cache, `search`, `info`, `outdated`, `why` | Implemented |
 | The release workflow, the install scripts and `self update` | Written; no release was made yet |
-| Publishing: `module new`, `publish`, `yank` | Next |
-| Build wrappers, `mcp`, `schema` | Later |
+| Publishing: `module new`, `publish`, `yank` | Implemented; never run against GitHub |
+| The workflows and the website of the marketplace, build wrappers, `mcp`, `schema` | Next |
 
 ## Design
 

@@ -2156,6 +2156,171 @@ class ResolverTests(RegistryTestCase):
         self.assertEqual(self.tool("update", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
 
 
+class AuthoringTests(RegistryTestCase):
+    """Modules made, published and yanked in a checkout of the registry, or through a fork with a gh that is a script."""
+
+    def setUp(self):
+        super().setUp()
+        self.environment.update({"GIT_AUTHOR_NAME": "yup", "GIT_AUTHOR_EMAIL": "yup@example.com", "GIT_COMMITTER_NAME": "yup", "GIT_COMMITTER_EMAIL": "yup@example.com"})
+
+    def tool(self, *args, exit_code=0, env=None):
+        result = self.run_tool(*args, "--json", env={**self.environment, **(env or {})})
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def clone_gain(self):
+        """A clone of the repository of acme_gain, in a folder that has the name of the module."""
+        work = self.root / "work/acme_gain"
+        subprocess.run(["git", "clone", "--quiet", "https://git.example/acme_gain.git", str(work)], env={**os.environ, **self.environment}, check=True, capture_output=True)
+        return work
+
+    def read(self, path):
+        return (self.market / path).read_text(encoding="utf-8")
+
+    # ==== module new
+
+    def test_module_new_creates_a_module_that_is_ready_to_publish(self):
+        document = self.tool("module", "new", "acme_filter", "--summary", "A filter: with a colon", "--holder", "Acme Audio")
+        self.assertEqual(document["data"], {"name": "acme_filter", "root": str(self.root / "acme_filter"), "version": "0.1.0"})
+        self.assertEqual(sorted(file.name for file in (self.root / "acme_filter").iterdir()), ["LICENSE", "README.md", "acme_filter.cpp", "acme_filter.h", "yup.yaml"])
+        self.assertIn("Acme Audio\n", (self.root / "acme_filter/LICENSE").read_text())
+
+        checked = self.tool("module", "check", "acme_filter")["data"]
+        self.assertEqual((checked["vendor"], checked["version"], checked["license"], checked["yup"], checked["dependencies"]), ("acme", "0.1.0", "ISC", ">=2.0", ["yup_core"]))
+
+        self.tool("module", "new", "acme_reverb", "--dir", "modules", "--license", "MIT", "--yup", "^9.0")
+        self.assertFalse((self.root / "modules/acme_reverb/LICENSE").exists())
+        self.assertEqual(self.tool("module", "check", "modules/acme_reverb", exit_code=12)["error"]["details"]["problems"], ["the folder has no LICENSE file"])
+
+        for arguments in (["acme_filter"], ["Filter"], ["acme"], ["acme_delay", "--license", "Proprietary"], ["acme_delay", "--yup", "two"], []):
+            self.assertEqual(self.tool("module", "new", *arguments, exit_code=2)["error"]["code"], "usage", arguments)
+
+    # ==== publish, in a checkout of the registry
+
+    def test_publish_writes_the_entry_of_a_version_from_its_repository(self):
+        work = self.clone_gain()
+        self.write_module("work/acme_gain", "acme_gain", "1.3.0", "yup_core acme_core")
+        self.write("work/acme_gain/yup.yaml", (work / "yup.yaml").read_text().replace("  acme_core:\n", '  acme_core: "^0.9"\n'))
+
+        self.assertIn("changes that are not committed", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        commit = self.commit(work, "1.3.0")
+        self.assertIn("is not pushed", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        subprocess.run(["git", "-C", str(work), "push", "--quiet", "origin", "HEAD:refs/heads/release"], env={**os.environ, **self.environment}, check=True, capture_output=True)
+
+        dry = self.tool("publish", "work/acme_gain", "--registry-dir", "market", "--dry-run")
+        self.assertEqual([file["path"] for file in dry["data"]["files"]], ["registry/modules/acme_gain/module.yaml", "registry/modules/acme_gain/versions/1.3.0.yaml"])
+        self.assertFalse((self.market / "registry/modules/acme_gain/versions/1.3.0.yaml").exists())
+
+        document = self.tool("publish", "work/acme_gain", "--registry-dir", "market")
+        self.assertEqual({key: document["data"][key] for key in ("name", "version", "treeHash", "isNewModule", "isNewVendor", "registry")},
+                         {"name": "acme_gain", "version": "1.3.0", "treeHash": tree_hash(work), "isNewModule": False, "isNewVendor": False, "registry": str(self.market)})
+        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.3.0.yaml"),
+                         f'version: 1.3.0\nsource:\n  git: "https://git.example/acme_gain.git"\n  commit: "{commit}"\n  subdir: "."\ntreeHash: {tree_hash(work)}\n'
+                         'license: ISC\nyup: ">=9.0"\ndependencies:\n  yup_core:\n  acme_core: "^0.9"\nplatforms: [mac, windows, linux]\n')
+
+        # The maintainers the registry has stay, and the rest is what the manifest of the module says
+        self.assertEqual(self.read("registry/modules/acme_gain/module.yaml"), 'name: acme_gain\nsummary: "A module"\ncategories: [dsp]\nmaintainers: [mona]\n')
+
+        # What was written is a change the registry accepts from a maintainer of the module
+        validated = self.tool("registry", "validate", "market", "--base", "main", "--author", "mona")["data"]
+        self.assertEqual((validated["verified"], validated["change"]["needsMaintainer"]), (["acme_gain 1.3.0"], False))
+
+        self.assertIn("is published already", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+
+    def test_publish_hosts_the_sources_of_a_module_of_a_new_vendor(self):
+        self.tool("module", "new", "beta_delay", "--dir", "work", "--summary", "A delay", "--yup", ">=9.0")
+        self.write("work/beta_delay/.DS_Store", "left by the desktop")
+        arguments = ["publish", "work/beta_delay", "--hosted", "--registry-dir", "market"]
+
+        self.assertIn("--owner <login>", self.tool(*arguments, exit_code=2)["error"]["hint"])
+
+        document = self.tool(*arguments, "--owner", "stranger", "--vendor-name", "Beta Audio")
+        self.assertEqual((document["data"]["isNewModule"], document["data"]["isNewVendor"]), (True, True))
+        self.assertEqual(self.read("registry/vendors/beta.yaml"), 'name: "Beta Audio"\nowners: [stranger]\n')
+        self.assertIn("source:\n  hosted: true\n", self.read("registry/modules/beta_delay/versions/0.1.0.yaml"))
+        self.assertEqual(self.read("registry/modules/beta_delay/README.md"), "# beta_delay\n\nA delay\n")
+        self.assertEqual(sorted(file.name for file in (self.market / "hosted/beta_delay").iterdir()), ["LICENSE", "README.md", "beta_delay.cpp", "beta_delay.h", "yup.yaml"])
+
+        validated = self.tool("registry", "validate", "market", "--base", "main", "--author", "stranger")["data"]
+        self.assertEqual(validated["verified"], ["beta_delay 0.1.0"])
+        self.assertEqual(validated["change"]["reasons"][:2], ["a new vendor: beta", "a new module: beta_delay"])
+
+    def test_publish_refuses_a_module_that_is_not_ready(self):
+        self.tool("module", "new", "acme_filter", "--license", "MIT")
+        error = self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "market", exit_code=12)["error"]
+        self.assertEqual(error["details"]["problems"], ["the folder has no LICENSE file"])
+
+        self.write("acme_filter/LICENSE", "MIT\n")
+        self.assertIn("is not in a git repository", self.tool("publish", "acme_filter", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        self.assertEqual(self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "framework", exit_code=10)["error"]["code"], "not_found")
+        self.assertEqual(self.tool("publish", "acme_filter", "--hosted", exit_code=8, env={"YUP_GH": "nowhere"})["error"]["code"], "toolchain_missing")
+
+    # ==== yank
+
+    def test_yank_marks_a_version_and_undoes_it(self):
+        published = self.read("registry/modules/acme_gain/versions/1.2.3.yaml")
+
+        self.tool("yank", "acme_gain@1.2.3", "--reason", "It crashes: use 1.3.0", "--registry-dir", "market", "--dry-run")
+        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published)
+
+        document = self.tool("yank", "acme_gain@1.2.3", "--reason", "It crashes: use 1.3.0", "--registry-dir", "market")
+        self.assertEqual({key: document["data"][key] for key in ("name", "version", "yanked")}, {"name": "acme_gain", "version": "1.2.3", "yanked": True})
+        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published + 'yanked: "It crashes: use 1.3.0"\n')
+
+        change = self.tool("registry", "validate", "market", "--base", "main", "--author", "octocat")["data"]["change"]
+        self.assertEqual((change["yanked"], change["needsMaintainer"]), ([{"module": "acme_gain", "version": "1.2.3"}], False))
+
+        self.tool("yank", "acme_gain@1.2.3", "--undo", "--registry-dir", "market")
+        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published)
+
+        for arguments, code in ((["acme_gain@1.2.3", "--undo"], 2), (["acme_gain@1.2.3"], 2), (["acme_gain", "--reason", "x"], 2), (["acme_gain@1.2.3", "--undo", "--reason", "x"], 2), (["acme_gain@9.9.9", "--reason", "x"], 10)):
+            self.assertEqual(self.tool("yank", *arguments, "--registry-dir", "market", exit_code=code)["error"]["exit"], code, arguments)
+
+    # ==== publish and yank, through a fork and a pull request
+
+    @unittest.skipIf(os.name == "nt", "the gh of the test is a script, which Windows does not run")
+    def test_publish_and_yank_open_a_pull_request_from_a_fork(self):
+        fork = self.root / "fork"
+        subprocess.run(["git", "clone", "--quiet", str(self.market), str(fork)], check=True, capture_output=True)
+
+        self.write("bin/gh", "#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
+                             "with (Path(__file__).parent / 'gh.log').open('a') as log:\n    log.write(' '.join(sys.argv[1:]) + '\\n')\n"
+                             "print('tester' if sys.argv[1] == 'api' else 'https://git.example/hub/market/pull/7' if sys.argv[1] == 'pr' else '')\n")
+        (self.root / "bin/gh").chmod(0o755)
+
+        self.environment.update({
+            "YUP_GH": str(self.root / "bin/gh"),
+            "YUP_REGISTRY": str(self.root / "index"),
+            "GIT_CONFIG_COUNT": "3",
+            "GIT_CONFIG_KEY_1": f"url.{self.market.as_posix()}.insteadOf", "GIT_CONFIG_VALUE_1": "https://git.example/hub/market.git",
+            "GIT_CONFIG_KEY_2": f"url.{fork.as_posix()}.insteadOf", "GIT_CONFIG_VALUE_2": "https://git.example/tester/market.git",
+        })
+        self.run_tool("registry", "build-index", "market", "--output", "index", "--repository", "https://git.example/hub/market.git", env=self.environment)
+
+        self.tool("module", "new", "beta_delay", "--dir", "work", "--yup", ">=9.0")
+        document = self.tool("publish", "work/beta_delay", "--hosted", "--vendor-name", "Beta Audio")
+        self.assertEqual(document["data"]["pullRequest"], "https://git.example/hub/market/pull/7")
+        self.assertEqual(document["data"]["registry"], str(self.root / "home/cache/publish/market"))
+
+        # The fork has the change on a branch, made from the registry as it is
+        branch = "publish/beta_delay-0.1.0"
+        self.assertEqual(self.git(fork, "log", "-1", "--format=%s", branch), "beta_delay 0.1.0")
+        self.assertEqual(self.git(fork, "rev-parse", f"{branch}~1"), self.git(self.market, "rev-parse", "HEAD"))
+        self.assertIn("registry/vendors/beta.yaml", self.git(fork, "show", "--name-only", "--format=", branch).splitlines())
+        self.assertEqual(self.git(fork, "show", f"{branch}:registry/vendors/beta.yaml"), 'name: "Beta Audio"\nowners: [tester]')
+
+        log = (self.root / "bin/gh.log").read_text().splitlines()
+        self.assertEqual(log[:2], ["api user --jq .login", "repo fork https://git.example/hub/market --clone=false"])
+        self.assertTrue(log[2].startswith(f"pr create --repo https://git.example/hub/market --head tester:{branch} --title beta_delay 0.1.0 --body "), log[2])
+
+        # A second change starts from the registry again, in the same clone
+        self.assertEqual(self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout, "Opened https://git.example/hub/market/pull/7\n")
+        self.assertEqual(self.git(fork, "show", "--name-only", "--format=%s", "yank/acme_gain-1.2.3").split(), ["Yank", "acme_gain", "1.2.3", "registry/modules/acme_gain/versions/1.2.3.yaml"])
+        self.assertEqual(self.tool("publish", "work/beta_delay", "--hosted", "--offline", exit_code=5)["error"]["code"], "network")
+
+
 @unittest.skipIf(os.name == "nt", "the release of the test is a shell script, which Windows does not run")
 class SelfUpdateTests(CliTestCase):
     """A copy of the tool that updates itself from releases served by a local server."""

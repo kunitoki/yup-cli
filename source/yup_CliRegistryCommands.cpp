@@ -599,7 +599,7 @@ CliResult runBuildIndex (const CliContext& context)
 
     // Hosted sources are fetched from the registry itself, which is where it is cloned from
     if (repository.isEmpty())
-        if (const auto origin = runGit (*root.value, { "remote", "get-url", "origin" }); origin.wasOk())
+        if (const auto origin = runGit (*root.value, { "config", "--get", "remote.origin.url" }); origin.wasOk())
             repository = origin.getReference().trim();
 
     // Anyone fetches what the index points to: git@host:owner/name.git is https://host/owner/name.git

@@ -47,7 +47,7 @@ The project is found by walking up from the working folder to the first
 | `YUP_OFFLINE` | `1` is `--offline`. |
 | `YUP_NO_INPUT`, `CI` | Set is `--no-input`. |
 | `NO_COLOR` | Set is `--color never`. |
-| `YUP_GIT`, `YUP_CMAKE` | The `git` and `cmake` executables to run. |
+| `YUP_GIT`, `YUP_GH`, `YUP_CMAKE` | The `git`, `gh` and `cmake` executables to run. |
 
 `YUP_HOME` holds `cache/git` (bare clones, shared by every project),
 `cache/index` (registry indexes with their ETags) and `cache/templates`.
@@ -194,13 +194,27 @@ yup graph | dot -Tsvg -o modules.svg
 
 | Command | Does |
 | --- | --- |
-| `yup module new <name>` | Creates a module folder: master header with its declaration, source, tests and manifest. |
+| `yup module new <name>` | Creates a module folder: master header with its declaration, source, manifest, README and, for ISC, the license. `--dir`, `--summary`, `--license`, `--yup`, `--holder`. |
 | `yup module check [<dir>]` | Checks that a module is ready to be published: layout, declaration, manifest, license, files and CMake file. Tells its tree hash. |
 | `yup publish [<dir>]` | Writes the registry entry of the current version and opens the pull request. `--hosted` puts the sources in the registry. `--dry-run` prints the files instead. |
 | `yup yank <module>@<version>` | Opens the pull request that yanks a version. `--reason <text>`, `--undo`. |
 
-`publish` and `yank` use the `gh` command when it is there. Without it they
-print the files to add and the steps to follow.
+`publish` checks the module as `module check` does, then writes `module.yaml`,
+the version file, the README and the images, and the vendor file when the
+vendor is new (`--owner <login>`, `--vendor-name <name>`). Without `--hosted`
+the sources are the commit of the module folder, which has to be committed and
+pushed to a remote `origin` reachable over https. A version that is in the
+registry is never written again.
+
+Both commands open the pull request with `gh`, the command of GitHub: they fork
+the repository the index of the registry names, clone the fork in
+`YUP_HOME/cache/publish`, commit the change on a branch made from the registry
+as it is, push it and run `gh pr create`. `YUP_GH` is the `gh` to run.
+
+With `--registry-dir <checkout>` they write the change in a checkout of the
+registry and stop there, for a pull request made by hand: this needs no `gh`.
+`yup registry validate <checkout> --base origin/main` then tells what the
+registry will say of it.
 
 ### Build
 

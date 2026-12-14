@@ -310,7 +310,8 @@ CliResult runPublish (const CliContext& context)
         const auto commit = runGit (folder, { "rev-parse", "HEAD" });
         const auto prefix = runGit (folder, { "rev-parse", "--show-prefix" });
         const auto changes = runGit (folder, { "status", "--porcelain", "--", "." });
-        const auto origin = runGit (folder, { "remote", "get-url", "origin" });
+        // The address as it is written, and not as the configuration of this machine rewrites it
+        const auto origin = runGit (folder, { "config", "--get", "remote.origin.url" });
 
         if (commit.failed() || prefix.failed() || changes.failed())
             return CliResult::fail (CliErrorCode::usage, folder.getFullPathName() + " is not in a git repository", "--hosted publishes the sources in the registry itself");
@@ -520,10 +521,14 @@ CliResult runYank (const CliContext& context)
     if (isUndo && ! editor.contains ({ "yanked" }))
         return CliResult::fail (CliErrorCode::usage, name + " " + version + " is not yanked");
 
-    if (const auto changed = isUndo ? editor.remove ({ "yanked" }) : editor.set ({ "yanked" }, quote (reason)); changed.failed())
+    // A version that is yanked already gets its new reason, and one that is not gets a last line
+    const auto isYanked = editor.contains ({ "yanked" });
+
+    if (const auto changed = isUndo ? editor.remove ({ "yanked" }) : isYanked ? editor.set ({ "yanked" }, quote (reason)) : Result::ok(); changed.failed())
         return CliResult::fail (CliErrorCode::internal, changed.getErrorMessage());
 
-    const std::vector<RegistryFile> files { { path, editor.toString(), {} } };
+    const auto text = isUndo || isYanked ? editor.toString() : editor.toString().trimEnd() + "\nyanked: " + quote (reason) + "\n";
+    const std::vector<RegistryFile> files { { path, text, {} } };
 
     if (! isDryRun && ! writeRegistryFiles (opened.value->folder, files))
         return CliResult::fail (CliErrorCode::internal, "can't write " + file.getFullPathName());
