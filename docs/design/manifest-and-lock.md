@@ -165,10 +165,11 @@ registries:
   company: https://packages.example.com/index/v1/
 ```
 
-A mapping from name to the base URL of an index. `default` is the YUP
-marketplace and can be replaced, for a mirror. A URL starting with `git+` is
-cloned with git instead of read over HTTPS, which is how a private registry
-reuses the git credentials of the machine.
+A mapping from name to the base URL of an index, or to the folder of one.
+`default` is the YUP marketplace and can be replaced, for a mirror. A URL
+starting with `git+` is cloned with git instead of read over HTTPS, which is how
+a private registry reuses the git credentials of the machine (not implemented
+yet).
 
 ### Module manifests
 
@@ -249,6 +250,13 @@ that its comments are lost.
   manifest: a release still in its range, a branch that is still the one asked
   for. `yup update` is what moves them. A tag or a `rev` is always what the
   manifest says.
+- While the manifest is the one the lock was written for, no registry is asked:
+  `yup sync` needs no network once everything is fetched.
+- A registry module is looked up in the registry of what needs it, then in the
+  default one. What a module from a folder or a repository needs, and that
+  nothing else provides, comes from the default registry, in any version.
+- The sources of a registry module have the version and the tree hash its
+  registry tells, or the resolution fails with `integrity`.
 
 ## Lock: `yup.lock`
 

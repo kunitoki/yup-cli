@@ -23,6 +23,7 @@
 #include "yup_CliGit.h"
 #include "yup_CliHash.h"
 #include "yup_CliModuleDeclaration.h"
+#include "yup_CliResolver.h"
 #include "yup_CliVersion.h"
 
 #include "yup_CliBootstrapData.h"
@@ -373,9 +374,8 @@ CliOutcome<Package> resolvePackage (const File& root, const CliDependency& wante
     }
     else
     {
-        return makeError (CliErrorCode::resolutionFailed,
-                          wanted.name + " is not a module of the framework, and this version of yup can't use a registry yet",
-                          "give it a source: yup add " + wanted.name + " --git <url> or --path <dir>");
+        jassertfalse; // A module of a registry is resolved first, then fetched as the repository at a commit it is
+        return makeError (CliErrorCode::internal, wanted.name + " has no source");
     }
 
     const auto info = readModule (folder, wanted.name);
@@ -484,6 +484,14 @@ ResultValue<CliFrameworkInfo> readCliFrameworkInfo (const File& folder)
 
     info.modules.sort (false);
     return makeResultValueOk (std::move (info));
+}
+
+CliResult withCliSyncWarnings (CliResult result, const CliSyncReport& report)
+{
+    for (const auto& warning : report.warnings)
+        result.warn ("yanked", warning);
+
+    return result;
 }
 
 ResultValue<std::vector<CliFrameworkRelease>> listCliFrameworkReleases (const String& repository)
@@ -639,6 +647,7 @@ CliOutcome<CliSyncReport> syncCliProject (const File& root, const CliSyncOptions
     }
 
     const auto& frameworkModules = framework.value->info.modules;
+    CliResolverInput resolver;
 
     for (const auto& dependency : wanted)
     {
@@ -647,6 +656,12 @@ CliOutcome<CliSyncReport> syncCliProject (const File& root, const CliSyncOptions
             if (dependency.kind != CliDependency::Kind::automatic)
                 return makeError (CliErrorCode::manifestInvalid, "dependencies." + dependency.name + " is a module of the framework: it takes no version nor source");
 
+            continue;
+        }
+
+        if (dependency.kind == CliDependency::Kind::automatic || dependency.kind == CliDependency::Kind::registry)
+        {
+            resolver.requirements.push_back ({ dependency.name, dependency.range, "the project", dependency.registry });
             continue;
         }
 
@@ -660,20 +675,82 @@ CliOutcome<CliSyncReport> syncCliProject (const File& root, const CliSyncOptions
         lock.packages.push_back (package.value->lock);
     }
 
-    // ==== Without a registry, what a package needs has to be in the manifest
+    // ==== The modules of a registry: what the manifest asks for, and what the other packages need that nothing else provides
     for (const auto& package : lock.packages)
-    {
-        for (const auto& dependency : package.dependencies)
-        {
-            const auto isPackage = std::any_of (lock.packages.begin(), lock.packages.end(), [&] (const CliLockPackage& other)
-            {
-                return other.name == dependency;
-            });
+        resolver.provided.add (package.name);
 
-            if (! isPackage && ! frameworkModules.contains (dependency))
-                return makeError (CliErrorCode::resolutionFailed,
-                                  package.name + " needs " + dependency + ", which is neither in the manifest nor a module of YUP " + lock.framework.version,
-                                  "yup add " + dependency + " --git <url> or --path <dir>");
+    for (const auto& package : lock.packages)
+        for (const auto& dependency : package.dependencies)
+            if (! resolver.provided.contains (dependency) && ! frameworkModules.contains (dependency))
+                resolver.requirements.push_back ({ dependency, "*", package.name + " " + package.version, {} });
+
+    if (! resolver.requirements.empty())
+    {
+        resolver.frameworkVersion = lock.framework.version;
+        resolver.frameworkModules = frameworkModules;
+        resolver.registries = manifest.value->registries;
+        resolver.isOffline = options.isOffline;
+
+        std::vector<CliResolvedModule> modules;
+
+        for (const auto& package : oldLock.has_value() ? oldLock->packages : std::vector<CliLockPackage>())
+        {
+            if (package.source != "registry")
+                continue;
+
+            modules.push_back ({ package.name, package.version, package.registry, package.git, package.commit, package.subdir, package.treeHash, {} });
+
+            if (! options.updates (package.name))
+                resolver.locked[package.name] = package.version;
+        }
+
+        // The lock stands while the manifest is the one it was written for: no registry is asked
+        const auto isResolved = oldLock.has_value() && oldLock->manifestHash == manifestHash && ! options.updatesAll && options.updated.isEmpty()
+                             && std::all_of (resolver.requirements.begin(), resolver.requirements.end(), [&] (const CliRequirement& requirement)
+        {
+            return resolver.locked.find (requirement.name) != resolver.locked.end();
+        });
+
+        if (! isResolved)
+        {
+            const auto resolved = resolveCliModules (resolver);
+            if (resolved.failed())
+                return *resolved.error;
+
+            modules = *resolved.value;
+        }
+
+        for (const auto& module : modules)
+        {
+            CliDependency pinned;
+            pinned.name = module.name;
+            pinned.kind = CliDependency::Kind::git;
+            pinned.git = module.git;
+            pinned.rev = module.commit;
+            pinned.subdir = module.subdir == "." ? String() : module.subdir;
+
+            auto package = resolvePackage (root, pinned, oldLock, options);
+            if (package.failed())
+                return *package.error;
+
+            if (package.value->lock.treeHash != module.treeHash || package.value->lock.version != module.version)
+            {
+                return makeError (CliErrorCode::integrity,
+                                  module.name + " " + module.version + " is not what its registry says: the sources are the version " + package.value->lock.version
+                                      + " with the tree hash " + package.value->lock.treeHash + " and not " + module.treeHash,
+                                  "delete .yup/packages/" + module.name + " to fetch it again");
+            }
+
+            package.value->lock.source = "registry";
+            package.value->lock.registry = module.registry;
+
+            if (package.value->wasFetched)
+                report.fetched.add (module.name);
+
+            if (module.yanked.isNotEmpty())
+                report.warnings.add (module.name + " " + module.version + " is yanked: " + module.yanked);
+
+            lock.packages.push_back (package.value->lock);
         }
     }
 

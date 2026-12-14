@@ -114,10 +114,17 @@ struct CliSyncReport
 
     /** What was fetched into .yup: "yup" for the framework, and the names of packages. */
     yup::StringArray fetched;
+
+    /** What is worth telling: a version the lock pins that its registry has yanked. */
+    yup::StringArray warnings;
 };
+
+/** Adds the warnings of a synchronisation to the result of the command that ran it. */
+CliResult withCliSyncWarnings (CliResult result, const CliSyncReport& report);
 
 /** Makes yup.lock, .yup and cmake/yup_bootstrap.cmake match the manifest of a project.
 
-    Without a registry, a dependency is a module of the framework, a folder or a git repository.
+    A dependency is a module of the framework, a folder, a git repository or a module of a registry. The
+    versions of registry modules are the ones of the lock while the manifest is the one it was written for.
 */
 CliOutcome<CliSyncReport> syncCliProject (const yup::File& root, const CliSyncOptions& options);

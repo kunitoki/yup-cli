@@ -293,9 +293,36 @@ CliResult runAdd (const CliContext& context)
     CliSyncOptions options;
     options.isOffline = context.options.offline;
 
-    const auto report = writeAndSync (*root.value, editor.toString(), options);
+    auto report = writeAndSync (*root.value, editor.toString(), options);
     if (report.failed())
         return CliResult::fail (*report.error);
+
+    // A registry module added without a range keeps to the versions compatible with the one found, as cargo does
+    auto wasPinned = false;
+
+    for (const auto& module : modules)
+    {
+        const auto name = module.upToFirstOccurrenceOf ("@", false, false);
+        const auto* package = findPackage (report.value->lock, name);
+
+        if (hasSource || registry.isNotEmpty() || module.containsChar ('@') || package == nullptr || package->source != "registry")
+            continue;
+
+        auto entryPath = group.isEmpty() ? StringArray { "dependencies" } : StringArray { "groups", group.toRawUTF8() };
+        entryPath.add (name);
+        wasPinned = editor.set (entryPath, "\"^" + package->version + "\"").wasOk() || wasPinned;
+    }
+
+    if (wasPinned)
+    {
+        const auto fetched = report.value->fetched;
+
+        report = writeAndSync (*root.value, editor.toString(), options);
+        if (report.failed())
+            return CliResult::fail (*report.error);
+
+        report.value->fetched = fetched;
+    }
 
     const auto& lock = report.value->lock;
 
@@ -315,7 +342,7 @@ CliResult runAdd (const CliContext& context)
 
     auto result = CliResult::ok (makeCliObject ({ { "added", added }, { "fetched", report.value->fetched } }), lines.joinIntoString ("\n"));
     warnAboutCmake (result, lock, names);
-    return result;
+    return withCliSyncWarnings (std::move (result), *report.value);
 }
 
 //==============================================================================
@@ -358,7 +385,7 @@ CliResult runRemove (const CliContext& context)
     if (report.failed())
         return CliResult::fail (*report.error);
 
-    return CliResult::ok (makeCliObject ({ { "removed", names } }), "Removed " + names.joinIntoString (", "));
+    return withCliSyncWarnings (CliResult::ok (makeCliObject ({ { "removed", names } }), "Removed " + names.joinIntoString (", ")), *report.value);
 }
 
 //==============================================================================
@@ -421,7 +448,7 @@ CliResult runSet (const CliContext& context)
     if (report.failed())
         return CliResult::fail (*report.error);
 
-    return CliResult::ok (data, "Set " + key + " to " + yaml);
+    return withCliSyncWarnings (CliResult::ok (data, "Set " + key + " to " + yaml), *report.value);
 }
 
 //==============================================================================
@@ -444,8 +471,15 @@ CliResult runUpdate (const CliContext& context)
     if (manifest.failed())
         return CliResult::fail (*manifest.error);
 
+    // What was pinned before, to tell what moved
+    const auto before = readCliProjectLock (*root.value);
+
     for (const auto& name : options.updated)
     {
+        // What a dependency needs can be moved by itself too
+        if (! before.failed() && findPackage (*before.value, name) != nullptr)
+            continue;
+
         const auto isDependency = [&name] (const CliDependency& dependency)
         {
             return dependency.name == name;
@@ -463,9 +497,6 @@ CliResult runUpdate (const CliContext& context)
             return CliResult::fail (CliErrorCode::notFound, name + " is not a dependency", "yup update takes dependencies, or yup for the framework");
         }
     }
-
-    // What was pinned before, to tell what moved
-    const auto before = readCliProjectLock (*root.value);
 
     const auto report = syncCliProject (*root.value, options);
     if (report.failed())
@@ -495,8 +526,9 @@ CliResult runUpdate (const CliContext& context)
                     compare (package.name, old.version, old.commit, package.version, package.commit);
     }
 
-    return CliResult::ok (makeCliObject ({ { "updated", moved }, { "fetched", report.value->fetched } }),
-                          lines.isEmpty() ? String ("Everything is as new as the manifest allows") : lines.joinIntoString ("\n"));
+    return withCliSyncWarnings (CliResult::ok (makeCliObject ({ { "updated", moved }, { "fetched", report.value->fetched } }),
+                                               lines.isEmpty() ? String ("Everything is as new as the manifest allows") : lines.joinIntoString ("\n")),
+                                *report.value);
 }
 
 } // namespace

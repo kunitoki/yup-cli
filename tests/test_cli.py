@@ -10,6 +10,7 @@ Run with: uv run tests/test_cli.py /path/to/yup
 """
 
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -118,8 +120,13 @@ class CliTestCase(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name).resolve()
 
+        # The registry of the tests has no module, unless a test makes another: the marketplace is never asked
+        (self.root / "empty-index").mkdir()
+        (self.root / "empty-index/config.json").write_text('{ "index": 1, "name": "empty", "repository": "nowhere", "minimumCli": "0.1.0", "generated": "2026-12-14T00:00:00Z" }\n')
+
     def run_tool(self, *args, env=None):
         environment = {key: value for key, value in os.environ.items() if key not in ("CI", "NO_COLOR") and not key.startswith("YUP_")}
+        environment.update({"YUP_HOME": str(self.root / "home"), "YUP_REGISTRY": str(self.root / "empty-index")})
         environment.update(env or {})
         return subprocess.run([BINARY, *args], cwd=self.root, env=environment, capture_output=True, text=True, timeout=60)
 
@@ -720,19 +727,20 @@ class ProjectTests(ProjectTestCase):
         document = self.sync(exit_code=3)
         self.assertIn("yup_gui is a module of the framework", document["error"]["message"])
 
-    def test_sync_cannot_resolve_a_registry_module_yet(self):
+    def test_sync_needs_a_registry_for_what_is_not_of_the_framework(self):
         for dependency in ("  acme_gain:\n", '  acme_gain: "^1.0"\n'):
             self.write_manifest(dependency)
             document = self.sync(exit_code=4)
-            self.assertEqual(document["error"]["code"], "resolution_failed")
+            self.assertEqual(document["error"]["message"], f"acme_gain is neither a module of YUP 9.1.0 nor of the registry {self.root / 'empty-index'}")
             self.assertIn("--path", document["error"]["hint"])
+
+        document = self.sync(exit_code=10, env={"YUP_REGISTRY": str(self.root / "nowhere")})
+        self.assertEqual(document["error"]["message"], f"there is no index in {self.root / 'nowhere'}")
 
     def test_sync_needs_what_a_package_depends_on(self):
         self.make_package("acme_gain", dependencies="yup_core acme_core")
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n")
-
-        document = self.sync(exit_code=4)
-        self.assertIn("acme_gain needs acme_core", document["error"]["message"])
+        self.assertIn("acme_core is neither a module of YUP 9.1.0 nor of the registry", self.sync(exit_code=4)["error"]["message"])
 
         self.make_package("acme_core", name="acme_core")
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n  acme_core: { path: ../acme_core }\n")
@@ -1140,7 +1148,7 @@ class ProjectTests(ProjectTestCase):
         manifest = self.manifest()
 
         self.assertEqual(self.run_json("-C", "project", "remove", "yup_gui", exit_code=10)["error"]["code"], "not_found")
-        self.assertIn("acme_gain needs acme_core", self.run_json("-C", "project", "remove", "acme_core", exit_code=4)["error"]["message"])
+        self.assertIn("acme_core is neither a module of YUP", self.run_json("-C", "project", "remove", "acme_core", exit_code=4)["error"]["message"])
         self.assertEqual(self.run_json("-C", "project", "remove", exit_code=2)["error"]["code"], "usage")
         self.assertEqual(self.manifest(), manifest)
 
@@ -1861,6 +1869,289 @@ class IndexTests(RegistryTestCase):
         self.write("site/index/v1/notes.txt", "mine\n")
         self.assertIn("is not empty and is not an index", self.build_index(exit_code=2)["error"]["message"])
         self.assertEqual((self.root / "site/index/v1/notes.txt").read_text(), "mine\n")
+
+
+class ResolverTests(RegistryTestCase):
+    """Projects that take their modules from the index of a registry.
+
+    The registry has acme_core 0.9.0 and 1.0.0, and acme_gain 1.2.3 (needs acme_core ^0.9), 1.3.0 (needs
+    acme_core ^1.0) and 2.0.0, which needs a framework newer than the one of the project.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.environment.update({
+            "YUP_REGISTRY": str(self.root / "index"),
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_1": f"url.{self.market.as_posix()}.insteadOf",
+            "GIT_CONFIG_VALUE_1": "https://git.example/market.git",
+        })
+
+        self.write_module("market/hosted/acme_core", "acme_core", "1.0.0")
+        self.write_version("acme_core", "1.0.0", None, tree_hash(self.market / "hosted/acme_core"))
+        self.publish("acme_gain", "1.3.0")
+        self.publish("acme_gain", "2.0.0", framework=">=10.0")
+        self.write_manifest()
+
+    def publish(self, name, version, core="^1.0", framework=">=9.0", extra=""):
+        """Publishes a version of a module that needs acme_core, and builds the index again."""
+        commit, tree = self.make_source(name, version, "yup_core acme_core")
+        self.write_version(name, version, commit, tree, dependencies=f"  yup_core:\n  acme_core: {core}\n", framework=framework, extra=extra)
+        self.build_index()
+        return commit, tree
+
+    def build_index(self):
+        self.commit(self.market, "a change")
+        result = self.run_tool("registry", "build-index", "market", "--output", "index", "--repository", "https://git.example/market.git", env=self.environment)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def tool(self, *args, exit_code=0, env=None):
+        result = self.run_tool("-C", "project", *args, "--json", env={**self.environment, **(env or {})})
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def versions(self):
+        return {package["name"]: package["version"] for package in self.lock()["packages"]}
+
+    def test_add_takes_the_newest_version_that_supports_the_framework(self):
+        document = self.tool("add", "acme_gain")
+        self.assertEqual(document["data"], {"added": [{"name": "acme_gain", "version": "1.3.0", "isFramework": False}], "fetched": ["acme_core", "acme_gain"]})
+        self.assertEqual(document["warnings"], [])
+
+        # The manifest keeps to what is compatible with the version found, and the lock pins everything it needs
+        self.assertTrue((self.project / "yup.yaml").read_text().endswith('dependencies:\n  yup_gui:\n  acme_gain: "^1.3.0"\n'))
+        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.0"})
+
+        gain = self.package("acme_gain")
+        self.assertEqual({key: gain[key] for key in ("source", "registry", "git", "subdir", "vendor", "dependencies")},
+                         {"source": "registry", "registry": "default", "git": "https://git.example/acme_gain.git", "subdir": ".", "vendor": "acme", "dependencies": ["acme_core", "yup_core"]})
+        self.assertEqual(gain["treeHash"], tree_hash(self.project / ".yup/packages/acme_gain"))
+
+        core = self.package("acme_core")
+        self.assertEqual((core["git"], core["subdir"], core["commit"]), ("https://git.example/market.git", "hosted/acme_core", self.git(self.market, "rev-parse", "HEAD~1")))
+        self.assertEqual(self.lock()["dependencies"], ["yup_gui", "acme_gain"])
+
+        self.assertEqual(self.tool("list")["data"]["packages"][1]["registry"], "default")
+        self.assertIn("    |-- acme_core 1.0.0\n", self.run_tool("-C", "project", "tree").stdout)
+
+    def test_add_takes_the_range_it_is_given(self):
+        self.tool("add", "acme_gain@~1.2", "acme_core")
+        self.assertTrue((self.project / "yup.yaml").read_text().endswith('  acme_gain: "~1.2"\n  acme_core: "^0.9.0"\n'))
+        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+
+    def test_sync_goes_back_to_older_versions_that_can_be_combined(self):
+        self.write_manifest('  acme_gain:\n  acme_core: "^0.9"\n')
+        self.tool("sync")
+        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+
+    def test_sync_tells_the_ranges_that_cannot_be_combined_and_who_asks_for_them(self):
+        self.write_manifest('  acme_gain: "^1.3"\n  acme_core: "^0.9"\n')
+        error = self.tool("sync", exit_code=4)["error"]
+        self.assertEqual((error["code"], error["message"]), ("resolution_failed", "no version of acme_core is in ^0.9 (the project) and ^1.0 (acme_gain 1.3.0)"))
+
+        self.write_manifest('  acme_gain: "^2.0"\n')
+        self.assertEqual(self.tool("sync", exit_code=4)["error"]["message"], "no version of acme_gain is in ^2.0 (the project), and supports YUP 9.1.0")
+
+        self.write_manifest("  acme_missing:\n")
+        error = self.tool("sync", exit_code=4)["error"]
+        self.assertEqual(error["message"], f"acme_missing is neither a module of YUP 9.1.0 nor of the registry {self.root / 'index'}")
+        self.assertFalse((self.project / "yup.lock").exists())
+
+    def test_add_changes_nothing_when_a_module_is_not_in_the_registry(self):
+        manifest = (self.project / "yup.yaml").read_text()
+        self.assertEqual(self.tool("add", "acme_missing", exit_code=4)["error"]["code"], "resolution_failed")
+        self.assertEqual((self.project / "yup.yaml").read_text(), manifest)
+
+    def test_the_lock_keeps_its_versions_until_they_are_updated(self):
+        self.tool("add", "acme_gain")
+        commit, _ = self.publish("acme_gain", "1.3.1")
+
+        # A manifest that is the same asks no registry, and one that changed keeps what it can
+        self.assertFalse(self.tool("sync", env={"YUP_REGISTRY": "nowhere"})["data"]["lockChanged"])
+        self.tool("sync", "--offline", env={"YUP_REGISTRY": "nowhere"})
+        self.tool("set", "project.version", "0.4.0")
+        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+
+        dry = self.tool("update", "--dry-run")
+        self.assertEqual([(moved["name"], moved["from"], moved["to"]) for moved in dry["data"]["updated"]], [("acme_gain", "1.3.0", "1.3.1")])
+        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+
+        document = self.tool("update", "acme_gain")
+        self.assertEqual(document["data"]["updated"], [{"name": "acme_gain", "from": "1.3.0", "to": "1.3.1", "commit": commit}])
+        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.1"})
+
+    def test_a_yanked_version_stays_in_a_lock_with_a_warning_and_is_never_chosen(self):
+        self.tool("add", "acme_gain")
+        path = self.market / "registry/modules/acme_gain/versions/1.3.0.yaml"
+        path.write_text(path.read_text() + "yanked: It crashes\n")
+        self.build_index()
+
+        document = self.tool("set", "project.version", "0.4.0")
+        self.assertEqual(document["warnings"], [{"code": "yanked", "message": "acme_gain 1.3.0 is yanked: It crashes"}])
+        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+
+        self.write_manifest("  acme_gain:\n")
+        (self.project / "yup.lock").unlink()
+        self.assertEqual(self.tool("sync")["warnings"], [])
+        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+
+    def test_sync_refuses_sources_that_are_not_what_the_registry_says(self):
+        module = self.root / "index/modules/acme_gain.json"
+        module.write_text(module.read_text().replace(tree_hash(self.root / "sources/acme_gain.git"), "sha256-" + "0" * 64))
+
+        self.write_manifest('  acme_gain: "^2.0"\n', framework="path: ../releases")
+        error = self.tool("sync", exit_code=6)["error"]
+        self.assertEqual(error["code"], "integrity")
+        self.assertIn("acme_gain 2.0.0 is not what its registry says", error["message"])
+
+    def test_a_module_comes_from_the_registry_the_manifest_names(self):
+        registries = f"\nregistries:\n  company: {json.dumps(str(self.root / 'index'))}\n"
+        self.write_manifest('  acme_gain: { version: "^1.3", registry: company }\n', extra=registries)
+        self.tool("sync", env={"YUP_REGISTRY": str(self.root / "index")})
+        self.assertEqual({package["name"]: package["registry"] for package in self.lock()["packages"]}, {"acme_core": "company", "acme_gain": "company"})
+
+        self.write_manifest('  acme_gain: { version: "^1.3", registry: other }\n', extra=registries)
+        self.assertEqual(self.tool("sync", exit_code=3)["error"]["message"], "there is no registry named other")
+
+    def test_what_a_folder_module_needs_comes_from_the_registry(self):
+        self.make_package("acme_meter", name="acme_meter", dependencies="yup_core acme_core")
+        self.write_manifest("  acme_meter: { path: ../acme_meter }\n")
+        self.tool("sync")
+        self.assertEqual({package["name"]: package["source"] for package in self.lock()["packages"]}, {"acme_core": "registry", "acme_meter": "path"})
+        self.assertEqual(self.versions()["acme_core"], "1.0.0")
+
+    # ==== search, info, outdated, why
+
+    def test_search_finds_modules_by_their_words(self):
+        document = self.tool("search", "GAIN")
+        self.assertEqual((document["data"]["registry"], document["data"]["total"]), (str(self.root / "index"), 1))
+        self.assertEqual([(module["name"], module["latest"]) for module in document["data"]["modules"]], [("acme_gain", "2.0.0")])
+
+        names = lambda *args: [module["name"] for module in self.tool("search", *args)["data"]["modules"]]
+        self.assertEqual(names(), ["acme_core", "acme_gain"])
+        self.assertEqual(names("shared", "helpers"), ["acme_core"])
+        self.assertEqual(names("acme", "--category", "dsp"), ["acme_gain"])
+        self.assertEqual(names("--platform", "ios"), [])
+        self.assertEqual((names("--limit", "1"), self.tool("search", "--limit", "1")["data"]["total"]), (["acme_core"], 2))
+
+        text = self.run_tool("search", "gain", env=self.environment).stdout
+        self.assertEqual(text, "acme_gain  2.0.0     A gain stage\n")
+        self.assertEqual(self.run_tool("search", "nothing", env=self.environment).stdout, "No module of the registry matches\n")
+        self.assertEqual(self.tool("search", "--limit", "none", exit_code=2)["error"]["code"], "usage")
+
+    def test_info_shows_a_module_and_one_of_its_versions(self):
+        document = self.tool("info", "acme_gain")
+        self.assertEqual((document["data"]["module"]["name"], document["data"]["version"]["version"]), ("acme_gain", "2.0.0"))
+
+        version = self.tool("info", "acme_gain@1.2.3")["data"]["version"]
+        self.assertEqual((version["yup"], version["dependencies"]), (">=9.0", {"yup_core": None, "acme_core": "^0.9"}))
+
+        text = self.run_tool("info", "acme_gain@1.2.3", env=self.environment).stdout
+        self.assertTrue(text.startswith("acme_gain 1.2.3 - A gain stage\nvendor:       Acme Audio (acme)\nlicense:      ISC\nyup:          >=9.0\nplatforms:    mac, windows, linux\ndependencies: yup_core, acme_core ^0.9\n"), text)
+        self.assertIn("versions:     2.0.0, 1.3.0, 1.2.3\n", text)
+
+        self.assertEqual(self.tool("info", "acme_gain@9.9.9", exit_code=10)["error"]["hint"], "it has 2.0.0, 1.3.0, 1.2.3")
+        self.assertEqual(self.tool("info", "acme_missing", exit_code=10)["error"]["code"], "not_found")
+        self.assertEqual(self.tool("info", exit_code=2)["error"]["code"], "usage")
+
+    def test_outdated_tells_what_an_update_would_take_and_the_latest(self):
+        self.tool("add", "acme_gain@~1.2")
+        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "acme_core", "locked": "0.9.0", "wanted": "0.9.0", "latest": "1.0.0"},
+                                                                    {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.3", "latest": "2.0.0"}])
+        self.publish("acme_gain", "1.2.4", core="^0.9")
+        stamp = (self.project / ".yup/packages/acme_gain.json").read_text()
+
+        outdated = self.tool("outdated")["data"]["outdated"]
+        self.assertEqual(outdated[1], {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.4", "latest": "2.0.0"})
+        self.assertEqual((self.versions()["acme_gain"], (self.project / ".yup/packages/acme_gain.json").read_text()), ("1.2.3", stamp))
+
+        lines = self.run_tool("-C", "project", "outdated", env=self.environment).stdout.splitlines()
+        self.assertEqual([line.split() for line in lines[:3]], [["name", "locked", "wanted", "latest"], ["acme_core", "0.9.0", "0.9.0", "1.0.0"], ["acme_gain", "1.2.3", "1.2.4", "2.0.0"]])
+
+        self.tool("update")
+        self.assertEqual(self.tool("outdated")["data"]["outdated"][1], {"name": "acme_gain", "locked": "1.2.4", "wanted": "1.2.4", "latest": "2.0.0"})
+
+    def test_outdated_tells_the_releases_of_the_framework(self):
+        self.write_manifest(framework='version: "=9.0.0"')
+        self.tool("sync")
+        self.write_manifest(framework='version: "^9.0"')
+        self.tool("sync")
+
+        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "yup", "locked": "9.0.0", "wanted": "9.1.0", "latest": "10.0.0"}])
+        self.tool("update", "yup")
+        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "yup", "locked": "9.1.0", "wanted": "9.1.0", "latest": "10.0.0"}])
+        self.assertEqual(self.tool("outdated", "--offline")["data"]["outdated"], [])
+        self.assertEqual(self.run_tool("-C", "project", "outdated", "--offline", env=self.environment).stdout, "Everything is as new as it can be\n")
+
+    def test_why_tells_what_needs_a_module_and_with_which_ranges(self):
+        self.tool("add", "acme_gain")
+
+        document = self.tool("why", "acme_core")
+        self.assertEqual(document["data"], {"name": "acme_core", "version": "1.0.0", "isFramework": False, "requiredBy": [{"name": "acme_gain", "version": "1.3.0", "range": "^1.0"}]})
+        self.assertEqual(self.tool("why", "acme_gain")["data"]["requiredBy"], [{"name": "the project", "range": "^1.3.0"}])
+
+        framework = self.tool("why", "yup_core")["data"]
+        self.assertEqual((framework["isFramework"], framework["requiredBy"]), (True, [{"name": "acme_core", "version": "1.0.0"}, {"name": "acme_gain", "version": "1.3.0"}]))
+
+        text = self.run_tool("-C", "project", "why", "acme_core", env=self.environment).stdout
+        self.assertEqual(text, "acme_core 1.0.0 is needed by:\n  acme_gain 1.3.0 (^1.0)\n")
+        self.assertEqual(self.tool("why", "acme_missing", exit_code=10)["error"]["code"], "not_found")
+
+    def test_an_index_is_read_over_http_and_kept_for_when_it_cannot_be(self):
+        requests = []
+        index = self.root / "index"
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                file = index / self.path.lstrip("/")
+                tag = '"' + hashlib.sha256(file.read_bytes()).hexdigest()[:16] + '"' if file.is_file() else None
+                status = 404 if tag is None else 304 if self.headers.get("If-None-Match") == tag else 200
+                requests.append((self.path, status))
+                self.send_response(status)
+
+                if status == 200:
+                    self.send_header("ETag", tag)
+                    self.send_header("Content-Length", str(file.stat().st_size))
+
+                self.end_headers()
+
+                if status == 200:
+                    self.wfile.write(file.read_bytes())
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        environment = {"YUP_REGISTRY": f"http://127.0.0.1:{server.server_address[1]}/"}
+
+        self.tool("add", "acme_gain", env=environment)
+        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.0"})
+        self.assertIn(("/config.json", 200), requests)
+        self.assertIn(("/modules/acme_gain.json", 200), requests)
+
+        # What was read is not downloaded twice
+        requests.clear()
+        self.tool("update", env=environment)
+        self.assertEqual(sorted(set(requests)), [("/config.json", 304), ("/modules/acme_core.json", 304), ("/modules/acme_gain.json", 304)])
+
+        error = self.tool("add", "acme_missing", env=environment, exit_code=4)["error"]
+        self.assertIn("acme_missing is neither a module of YUP 9.1.0 nor of the registry http://127.0.0.1", error["message"])
+
+        # Offline and without the server, the index is the one of the cache
+        requests.clear()
+        self.tool("update", "--offline", env=environment)
+        self.assertEqual(requests, [])
+
+        server.shutdown()
+        self.tool("update", env=environment)
+
+        shutil.rmtree(self.root / "home")
+        self.assertEqual(self.tool("update", env=environment, exit_code=5)["error"]["code"], "network")
+        self.assertEqual(self.tool("update", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
 
 
 if __name__ == "__main__":

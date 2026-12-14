@@ -38,7 +38,8 @@ repositories; the registry comes next:
 | Git fetching, the package store and `cmake/yup_bootstrap.cmake` | Implemented |
 | Projects: `new`, `init`, `add`, `remove`, `set`, `update`, `sync`, `list`, `tree`, `graph`, `metadata`, `get` | Implemented |
 | Registry: `registry validate` and `registry build-index` | Implemented |
-| Releases, install scripts, the resolver (`add` from the registry, `search`, `info`), publishing | Next |
+| Registry modules in projects: the resolver and the index over HTTP with a cache, `search`, `info`, `outdated`, `why` | Implemented |
+| Releases, install scripts, publishing | Next |
 | Build wrappers, `mcp`, `schema` | Later |
 
 ## Design

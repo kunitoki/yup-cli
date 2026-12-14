@@ -54,7 +54,7 @@ var describePackages (const CliLock& lock)
     for (const auto& package : lock.packages)
     {
         DynamicObject::Ptr object = new DynamicObject();
-        setTexts (*object, { { "name", package.name }, { "vendor", package.vendor }, { "version", package.version }, { "source", package.source }, { "git", package.git }, { "ref", package.reference }, { "commit", package.commit }, { "subdir", package.subdir }, { "path", package.path }, { "treeHash", package.treeHash }, { "cmake", package.cmake } });
+        setTexts (*object, { { "name", package.name }, { "vendor", package.vendor }, { "version", package.version }, { "source", package.source }, { "registry", package.registry }, { "git", package.git }, { "ref", package.reference }, { "commit", package.commit }, { "subdir", package.subdir }, { "path", package.path }, { "treeHash", package.treeHash }, { "cmake", package.cmake } });
         object->setProperty ("dependencies", package.dependencies);
         packages.add (var (object.get()));
     }
@@ -139,13 +139,14 @@ CliResult runSync (const CliContext& context)
     if (! report.value->fetched.isEmpty())
         text << "\nFetched " << report.value->fetched.joinIntoString (", ");
 
-    return CliResult::ok (makeCliObject ({ { "root", root.value->getFullPathName() },
-                                           { "lockChanged", report.value->lockChanged },
-                                           { "fetched", report.value->fetched },
-                                           { "framework", describeFramework (lock.framework) },
-                                           { "dependencies", lock.dependencies },
-                                           { "packages", describePackages (lock) } }),
-                          text);
+    return withCliSyncWarnings (CliResult::ok (makeCliObject ({ { "root", root.value->getFullPathName() },
+                                                                { "lockChanged", report.value->lockChanged },
+                                                                { "fetched", report.value->fetched },
+                                                                { "framework", describeFramework (lock.framework) },
+                                                                { "dependencies", lock.dependencies },
+                                                                { "packages", describePackages (lock) } }),
+                                               text),
+                                *report.value);
 }
 
 //==============================================================================

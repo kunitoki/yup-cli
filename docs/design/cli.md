@@ -40,7 +40,7 @@ The project is found by walking up from the working folder to the first
 | Variable | Meaning |
 | --- | --- |
 | `YUP_HOME` | Caches and configuration. Defaults to `~/.yup`. |
-| `YUP_REGISTRY` | Base URL of the default registry index. |
+| `YUP_REGISTRY` | Base URL of the default registry index, or the folder of one. |
 | `YUP_REPOSITORY` | The git repository the releases of the framework come from, instead of `https://github.com/kunitoki/yup.git`. |
 | `YUP_TEMPLATE_REPOSITORY` | The git repository `yup new` takes its templates from, instead of `https://github.com/kunitoki/yup-template.git`. |
 | `YUP_OFFLINE` | `1` is `--offline`. |
@@ -150,7 +150,11 @@ Options:
   `--dir <dir>`, `--company`, `--bundle-id`, `--description`, `--no-git`, `--no-sync`.
   A project that can't be locked is not created.
 - `add`: `--git <url>` with `--rev`, `--tag` or `--branch`, and `--subdir`; `--path <dir>`;
-  `--registry <name>`; `--group <name>`.
+  `--registry <name>`; `--group <name>`. A registry module added without a range is
+  written with the caret range of the version found, `^0.4.2`, as cargo does.
+- `update`: takes `yup`, dependencies and what they need.
+- `outdated`: for the framework and each registry module, `locked`, `wanted` (what
+  `yup update` would take) and `latest`. It changes nothing.
 - `remove`: `--group <name>`.
 - `sync`: `--locked` fails with `lock_stale` instead of changing the lock, for CI;
   `--verify` hashes every fetched package again. With `--dry-run` the lock and the
@@ -180,7 +184,7 @@ yup graph | dot -Tsvg -o modules.svg
 
 | Command | Does |
 | --- | --- |
-| `yup search <words>...` | Searches names, summaries and keywords. `--category`, `--platform`, `--limit`. |
+| `yup search [<word>...]` | Searches names, summaries and keywords: every word has to be there. `--category`, `--platform`, `--limit` (20). |
 | `yup info <module>[@<version>]` | Shows a module: versions, framework range, platforms, dependencies, links. |
 | `yup registry validate [<dir>]` | Checks a registry checkout: its files, then the sources of its versions. `--base <ref>` also checks the change since that ref, and `--author <login>` tells whether who makes it owns what it changes. |
 | `yup registry build-index [<dir>] --output <dir>` | Writes the static index of a registry. `--builds <dir>`, `--repository <url>`, `--name <name>`, `--website <url>`. |
