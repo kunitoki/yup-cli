@@ -108,6 +108,7 @@ platforms: [mac, windows, linux]
 | `yup` | yes | The range of framework versions supported. |
 | `dependencies` | no | Names and ranges, as in a manifest. Only framework and registry modules. |
 | `platforms` | yes | The platforms supported. |
+| `cmake`, `example` | no | The CMake file of the module and the folder that uses it, see [Modules with CMake support](module-cmake.md). `example` is required with `cmake`. |
 | `yanked` | no | A reason. See [Yanking](#yanking). |
 
 `yup publish` writes this file from the declaration and the manifest of the
@@ -147,6 +148,9 @@ For every entry:
 - The folder has no symbolic links, no file names that differ only by case, and
   no file over 5 MB.
 - Images are within their limits.
+- A `cmake` file exists, starts with `include_guard (GLOBAL)` and only defines
+  functions, macros, options and cache variables named after the module. Its
+  `example` exists and has a `CMakeLists.txt`.
 
 For a change:
 
@@ -164,6 +168,7 @@ For a change:
 | A new version, a metadata edit or a yank, by an owner of the vendor or a maintainer of the module | Passing checks. Merged automatically. |
 | A new vendor or a change of its owners | Approval of a registry maintainer. |
 | A new module | Approval of a registry maintainer, who checks that the name is fair and the module is what it says. |
+| The first version of a module with `cmake` | Approval of a registry maintainer, who reads its CMake code. |
 | A change by anyone else, or outside `registry/` and `hosted/` | Approval of a registry maintainer. |
 
 Ownership is always read from the base branch, never from the pull request.
@@ -174,8 +179,8 @@ Ownership is always read from the base branch, never from the pull request.
    token, no secrets.
 2. **build**, on `pull_request`: for each platform of the new version, with the
    oldest and the newest supported framework release, create a console project
-   with the CLI, add the module, configure and build. Runs the tests of the
-   module when it has them. No secrets, no cache writes.
+   with the CLI, add the module, configure and build. Builds the `example` of
+   the module when it has one. No secrets, no cache writes.
 3. **merge**, on `workflow_run`, with write access. It never checks out nor runs
    anything from the pull request. It reads the pull request through the API,
    confirms that the checks passed for its exact head commit, applies the table
@@ -293,6 +298,8 @@ newest first:
 - `verified` lists, per platform, the framework releases the version was built
   against successfully. The website shows these as badges.
 - A yanked version has `yanked` with its reason.
+- A version with CMake support has `cmake`, the path of its CMake file. Its
+  entry in `modules.json` has `"cmake": true`.
 
 ### `yup.json`
 

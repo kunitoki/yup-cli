@@ -45,12 +45,15 @@ jobs:
           - name: macOS
             os: macos-latest
             binary: build/yup
+            unit-tests: build/yup_cli_tests
           - name: Linux
             os: ubuntu-latest
             binary: build/yup
+            unit-tests: build/yup_cli_tests
           - name: Windows
             os: windows-latest
             binary: build/Release/yup.exe
+            unit-tests: build/Release/yup_cli_tests.exe
     steps:
       - uses: actions/checkout@v7
 
@@ -62,6 +65,9 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel
+
+      - name: Run the unit tests
+        run: ${{ matrix.unit-tests }}
 
       - uses: actions/setup-python@v7
         with:

@@ -69,7 +69,7 @@ CliResult CliResult::ok (var data, String text)
 CliResult CliResult::fail (CliErrorCode code, String message, String hint)
 {
     CliResult result;
-    result.error = CliError { code, std::move (message), std::move (hint) };
+    result.error = CliError { code, std::move (message), std::move (hint), {} };
     return result;
 }
 
@@ -93,6 +93,9 @@ int printCliResult (const CliResult& result, const String& command, bool asJson)
             if (result.error->hint.isNotEmpty())
                 object->setProperty ("hint", result.error->hint);
 
+            if (! result.error->problems.isEmpty())
+                object->setProperty ("details", makeCliObject ({ { "problems", result.error->problems } }));
+
             error = var (object.get());
         }
 
@@ -110,6 +113,9 @@ int printCliResult (const CliResult& result, const String& command, bool asJson)
     if (result.failed())
     {
         std::cerr << "error: " << result.error->message << std::endl;
+
+        for (const auto& problem : result.error->problems)
+            std::cerr << "  - " << problem << std::endl;
 
         if (result.error->hint.isNotEmpty())
             std::cerr << "hint: " << result.error->hint << std::endl;

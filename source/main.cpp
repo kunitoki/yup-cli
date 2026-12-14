@@ -51,18 +51,18 @@ std::optional<CliError> takeGlobalOptions (ArgumentList& arguments, CliGlobalOpt
         options.color = arguments.removeValueForOption ("--color").value_or (String());
 
         if (! StringArray { "auto", "always", "never" }.contains (options.color))
-            return CliError { CliErrorCode::usage, "--color takes auto, always or never", {} };
+            return CliError { CliErrorCode::usage, "--color takes auto, always or never", {}, {} };
     }
 
     if (arguments.containsOption ("--directory|-C"))
     {
         const auto path = arguments.removeValueForOption ("--directory|-C").value_or (String());
         if (path.isEmpty())
-            return CliError { CliErrorCode::usage, "--directory takes a folder", {} };
+            return CliError { CliErrorCode::usage, "--directory takes a folder", {}, {} };
 
         const auto directory = File::getCurrentWorkingDirectory().getChildFile (path);
         if (! directory.isDirectory() || ! directory.setAsCurrentWorkingDirectory())
-            return CliError { CliErrorCode::usage, "can't run in '" + path + "': it is not a folder", {} };
+            return CliError { CliErrorCode::usage, "can't run in '" + path + "': it is not a folder", {}, {} };
     }
 
     return std::nullopt;

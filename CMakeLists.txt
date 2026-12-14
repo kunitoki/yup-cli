@@ -25,8 +25,12 @@ set (target_version "0.1.0")
 
 project (${target_name} VERSION ${target_version})
 
+set (CMAKE_CXX_SCAN_FOR_MODULES 0)
+
+option (YUP_CLI_BUILD_TESTS "Build the unit tests of the tool" ON)
+
 # ==== Fetch YUP at a pinned commit (-DFETCHCONTENT_SOURCE_DIR_YUP=<dir> uses a local checkout instead)
-set (YUP_CLI_YUP_COMMIT "d138723b07ba66edc5152fb3712aa33b97a53dec" CACHE STRING "The commit of YUP the tool is built with")
+set (YUP_CLI_YUP_COMMIT "9f2b87fa9715abda5520bbac329c097b8fbed924" CACHE STRING "The commit of YUP the tool is built with")
 
 include (FetchContent)
 
@@ -44,7 +48,9 @@ include ("${yup_SOURCE_DIR}/cmake/yup.cmake")
 
 yup_add_module ("${yup_SOURCE_DIR}/thirdparty/zlib" "" "Thirdparty")
 yup_add_module ("${yup_SOURCE_DIR}/modules/yup_core" "" "Modules")
+yup_add_module ("${yup_SOURCE_DIR}/modules/yup_yaml" "" "Modules")
 add_library (yup::yup_core ALIAS yup_core)
+add_library (yup::yup_yaml ALIAS yup_yaml)
 
 # ==== Prepare target
 yup_standalone_app (
@@ -55,10 +61,48 @@ yup_standalone_app (
     TARGET_APP_NAMESPACE "audio.yup"
     TARGET_CONSOLE ON
     MODULES
-        yup::yup_core)
+        yup::yup_core
+        yup::yup_yaml)
 
 # ==== Prepare sources
 file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
 source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources})
 target_sources (${target_name} PRIVATE ${sources})
 target_compile_definitions (${target_name} PRIVATE YUP_CLI_VERSION="${target_version}")
+
+# ==== Unit tests: the sources of the tool but its entry point, with the tests of tests/unit
+if (YUP_CLI_BUILD_TESTS)
+    set (gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+
+    FetchContent_Declare (googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.17.0
+        GIT_SHALLOW ON)
+
+    FetchContent_MakeAvailable (googletest)
+
+    set (tests_target_name ${target_name}_tests)
+
+    yup_standalone_app (
+        TARGET_NAME ${tests_target_name}
+        TARGET_VERSION ${target_version}
+        TARGET_IDE_GROUP "Tests"
+        TARGET_APP_NAMESPACE "audio.yup"
+        TARGET_CONSOLE ON
+        MODULES
+            yup::yup_core
+            yup::yup_yaml)
+
+    set (tested_sources ${sources})
+    list (REMOVE_ITEM tested_sources "${CMAKE_CURRENT_LIST_DIR}/source/main.cpp")
+    file (GLOB test_sources "${CMAKE_CURRENT_LIST_DIR}/tests/unit/*.cpp")
+
+    source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${test_sources})
+    target_sources (${tests_target_name} PRIVATE ${tested_sources} ${test_sources})
+    target_include_directories (${tests_target_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/source")
+    target_link_libraries (${tests_target_name} PRIVATE GTest::gtest GTest::gtest_main)
+    target_compile_definitions (${tests_target_name} PRIVATE
+        YUP_CLI_VERSION="${target_version}"
+        YUP_CLI_TEST_ROOT="${CMAKE_CURRENT_LIST_DIR}"
+        YUP_CLI_TEST_YUP_ROOT="${yup_SOURCE_DIR}")
+endif()

@@ -4,6 +4,7 @@
   "description": "One published version of a module of a registry, version 1.",
   "type": "object",
   "required": ["version", "source", "treeHash", "license", "yup", "platforms"],
+  "dependentRequired": { "cmake": ["example"] },
   "additionalProperties": false,
   "properties": {
     "version": {
@@ -44,6 +45,8 @@
       "uniqueItems": true,
       "items": { "enum": ["mac", "ios", "windows", "linux", "android", "wasm"] }
     },
+    "cmake": { "type": "string", "pattern": "^[^/\\\\.][^\\\\]*\\.cmake$" },
+    "example": { "type": "string", "minLength": 1 },
     "yanked": { "type": "string", "minLength": 1 }
   }
 }

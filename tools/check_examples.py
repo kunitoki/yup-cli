@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = {
     "project/yup.yaml": "yup-manifest-v1",
     "module/yup.yaml": "yup-manifest-v1",
+    "module-cmake/yup.yaml": "yup-manifest-v1",
     "project/yup.lock": "yup-lock-v1",
     "template/template.yaml": "template-v1",
     "output/*.json": "cli-output-v1",

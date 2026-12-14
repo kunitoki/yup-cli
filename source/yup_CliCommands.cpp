@@ -26,6 +26,7 @@ using namespace yup;
 const std::vector<CliCommand>& getCliCommands()
 {
     static const std::vector<CliCommand> commands {
+        makeCliModuleCheckCommand(),
         makeCliHelpCommand(),
         makeCliVersionCommand()
     };

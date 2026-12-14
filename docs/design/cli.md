@@ -115,10 +115,10 @@ whether it succeeds or fails. Schema:
 | `ok` | Whether it succeeded. The exit code is `0` exactly when it is `true`. |
 | `data` | The result, an object. `null` on failure. |
 | `warnings` | A list of `{ "code", "message" }`. |
-| `error` | `null` on success. Otherwise `code` and `exit` from the table above, a `message`, and optionally a `hint` and `details`. |
+| `error` | `null` on success. Otherwise `code` and `exit` from the table above, a `message`, and optionally a `hint` and `details`. A failure that finds several things wrong lists them in `details.problems`. |
 
-Without `--json`, an error is printed on stderr as `error: <message>` followed by
-`hint: <hint>`.
+Without `--json`, an error is printed on stderr as `error: <message>`, followed
+by its problems, one per line, and by `hint: <hint>`.
 
 The `data` of each command is documented with the command and printed by
 `yup schema`.
@@ -174,7 +174,7 @@ Options:
 | Command | Does |
 | --- | --- |
 | `yup module new <name>` | Creates a module folder: master header with its declaration, source, tests and manifest. |
-| `yup module check [<dir>]` | Checks the layout, the declaration and the manifest of a module. |
+| `yup module check [<dir>]` | Checks that a module is ready to be published: layout, declaration, manifest, license, files and CMake file. Tells its tree hash. |
 | `yup publish [<dir>]` | Writes the registry entry of the current version and opens the pull request. `--hosted` puts the sources in the registry. `--dry-run` prints the files instead. |
 | `yup yank <module>@<version>` | Opens the pull request that yanks a version. `--reason <text>`, `--undo`. |
 

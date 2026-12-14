@@ -25,6 +25,7 @@ Early. The formats are specified and the tool has its skeleton:
 | --- | --- |
 | Formats: manifest, lock, registry, index, output | Specified, with schemas and checked examples |
 | `help`, `version`, global options, `--json`, exit codes | Implemented |
+| Versions and ranges, module declarations, hashes, manifest, lock, `module check` | Implemented |
 | Projects: `new`, `init`, `add`, `remove`, `sync`, ... | Next |
 | Registry, publishing, build wrappers, `mcp` | Later |
 
@@ -34,6 +35,8 @@ Early. The formats are specified and the tool has its skeleton:
   version ranges, hashes and the CMake bootstrap.
 - [Command line interface](docs/design/cli.md) - commands, global options, JSON
   output, exit codes and templates.
+- [Modules with CMake support](docs/design/module-cmake.md) - how a module
+  brings CMake functions, build steps and host tools with it.
 - [Registry and index](docs/design/registry-and-index.md) - what
   [yup-marketplace](https://github.com/kunitoki/yup-marketplace) holds, its rules
   and the static index generated from it.
@@ -48,7 +51,7 @@ The tests need [`uv`](https://docs.astral.sh/uv/).
 
 ```sh
 just build      # fetches YUP at the pinned commit and builds build/yup
-just test       # builds, then runs tests/test_cli.py against the binary
+just test       # builds, then runs the unit tests and tests/test_cli.py against the binary
 just check      # checks the schemas against the examples
 just run help
 ```
@@ -60,7 +63,7 @@ fetching it. The pinned commit is `YUP_CLI_YUP_COMMIT` in `CMakeLists.txt`.
 
 ```
 source/         the tool
-tests/          command line tests, run against the built binary
+tests/          unit tests (tests/unit) and command line tests, run against the built binary
 docs/design/    the specifications
 schemas/        JSON Schemas of the formats
 examples/       documents in each format, checked against the schemas

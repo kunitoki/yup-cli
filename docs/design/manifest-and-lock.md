@@ -207,6 +207,8 @@ dependencies:
 | `homepage`, `repository`, `documentation` | no | Links. |
 | `readme` | no | Path of the long description, `README.md` by default. |
 | `images` | no | `icon` (square PNG), `cover` (JPG or PNG) and `screenshots` (a list), relative to the module folder. |
+| `cmake` | no | The CMake file of a module that brings CMake functions with it, see [Modules with CMake support](module-cmake.md). |
+| `example` | with `cmake` | A folder with a `CMakeLists.txt` that uses the module, built by the registry checks. |
 
 Rules that `yup module check` enforces:
 
@@ -244,9 +246,11 @@ that its comments are lost.
 
 ## Lock: `yup.lock`
 
-JSON, committed, never edited by hand. Two space indent, keys in the order shown,
-`packages` sorted by name, LF line endings and a final newline, so that the same
-resolution always writes the same bytes.
+JSON, committed, never edited by hand. Two space indent, one item per line, keys
+in the order shown, `packages` sorted by name, LF line endings and a final
+newline, so that the same resolution always writes the same bytes. The example
+is shortened: [`examples/project/yup.lock`](../../examples/project/yup.lock) is
+a lock as the tool writes it.
 
 ```json
 {
@@ -302,6 +306,9 @@ A package has `name`, `vendor`, `version`, `dependencies` (names, sorted) and a
 
 `commit` is always a full 40 digit commit id. Framework modules are not
 packages: the bootstrap checks that the pinned framework has them.
+
+A package that brings CMake functions also has `cmake`, the path of its CMake
+file in the module folder. See [Modules with CMake support](module-cmake.md).
 
 The lock of a module manifest has no `project` and no product sections. It only
 serves the tests and examples of the module.
@@ -400,7 +407,8 @@ Including it:
 2. For each package: uses its `path`, or fetches the module folder into
    `.yup/packages/<name>` when its stamp does not match the lock, verifies the
    tree hash, then calls `yup_add_module` and aliases it as `<vendor>::<name>`.
-3. Fails when a direct dependency is neither a package nor a module of the
+3. Includes the `cmake` file of each package that has one, dependencies first.
+4. Fails when a direct dependency is neither a package nor a module of the
    framework.
 
 `YUP_PROJECT_MODULES` holds target names, so a target never changes when

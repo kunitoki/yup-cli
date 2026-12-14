@@ -162,6 +162,7 @@
     "module": {
       "type": "object",
       "required": ["summary", "categories", "platforms"],
+      "dependentRequired": { "cmake": ["example"] },
       "additionalProperties": false,
       "properties": {
         "summary": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -190,6 +191,8 @@
         "repository": { "type": "string" },
         "documentation": { "type": "string" },
         "readme": { "type": "string" },
+        "cmake": { "type": "string", "pattern": "^[^/\\\\.][^\\\\]*\\.cmake$" },
+        "example": { "type": "string", "minLength": 1 },
         "images": {
           "type": "object",
           "additionalProperties": false,

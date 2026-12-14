@@ -1,6 +1,7 @@
 yup_path := env("YUP_PATH", "")
 yup_source := if yup_path == "" { "" } else { "-DFETCHCONTENT_SOURCE_DIR_YUP=" + absolute_path(yup_path) }
 binary := if os() == "windows" { "build/Release/yup.exe" } else { "build/yup" }
+unit_tests := if os() == "windows" { "build/Release/yup_cli_tests.exe" } else { "build/yup_cli_tests" }
 
 [doc("list available recipes")]
 default:
@@ -11,8 +12,9 @@ build:
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release {{yup_source}}
   cmake --build build --config Release --parallel
 
-[doc("build the tool and run its command line tests")]
-test: build
+[doc("build the tool, then run its unit tests and its command line tests (FILTER selects unit tests)")]
+test FILTER="*": build
+  {{unit_tests}} --gtest_filter={{FILTER}}
   uv run tests/test_cli.py {{binary}}
 
 [doc("build and run the tool")]

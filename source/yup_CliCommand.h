@@ -87,4 +87,5 @@ const std::vector<CliOption>& getCliGlobalOptions();
 
 //==============================================================================
 CliCommand makeCliHelpCommand();
+CliCommand makeCliModuleCheckCommand();
 CliCommand makeCliVersionCommand();

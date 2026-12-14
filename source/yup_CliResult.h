@@ -64,6 +64,9 @@ struct CliError
     CliErrorCode code = CliErrorCode::internal;
     yup::String message;
     yup::String hint;
+
+    /** Each thing that is wrong, for the failures that find more than one. */
+    yup::StringArray problems;
 };
 
 //==============================================================================

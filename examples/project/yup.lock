@@ -21,11 +21,21 @@
     "code": "Rtrc",
     "manufacturerCode": "Myco",
     "isSynth": true,
-    "formats": ["clap", "vst3", "au", "lv2", "standalone"]
+    "formats": [
+      "clap",
+      "vst3",
+      "au",
+      "lv2",
+      "standalone"
+    ]
   },
   "custom": {
     "productName": "Retrace",
-    "releasePlatforms": ["macos", "windows", "linux"]
+    "releasePlatforms": [
+      "macos",
+      "windows",
+      "linux"
+    ]
   },
   "yup": {
     "source": "git",
@@ -33,9 +43,17 @@
     "git": "https://github.com/kunitoki/yup.git",
     "commit": "fe799f81288d893f6288d58f4014be97f149fcfa"
   },
-  "dependencies": ["yup_gui", "yup_audio_processors", "acme_knobs", "acme_meters", "my_widgets"],
+  "dependencies": [
+    "yup_gui",
+    "yup_audio_processors",
+    "acme_knobs",
+    "acme_meters",
+    "my_widgets"
+  ],
   "groups": {
-    "test": ["acme_testing"]
+    "test": [
+      "acme_testing"
+    ]
   },
   "packages": [
     {
@@ -48,6 +66,7 @@
       "commit": "89abcdef0123456789abcdef0123456789abcdef",
       "subdir": "hosted/acme_core",
       "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
+      "cmake": "cmake/acme_core.cmake",
       "dependencies": []
     },
     {
@@ -60,7 +79,10 @@
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "subdir": "acme_knobs",
       "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
-      "dependencies": ["acme_core", "yup_gui"]
+      "dependencies": [
+        "acme_core",
+        "yup_gui"
+      ]
     },
     {
       "name": "acme_meters",
@@ -71,7 +93,9 @@
       "commit": "456789abcdef0123456789abcdef0123456789ab",
       "subdir": "acme_meters",
       "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",
-      "dependencies": ["yup_gui"]
+      "dependencies": [
+        "yup_gui"
+      ]
     },
     {
       "name": "acme_testing",
@@ -91,7 +115,9 @@
       "version": "0.1.0",
       "source": "path",
       "path": "../my_widgets",
-      "dependencies": ["yup_gui"]
+      "dependencies": [
+        "yup_gui"
+      ]
     }
   ]
 }

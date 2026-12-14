@@ -92,6 +92,7 @@
         "commit": { "$ref": "#/$defs/commit" },
         "subdir": { "type": "string", "minLength": 1 },
         "treeHash": { "$ref": "#/$defs/hash" },
+        "cmake": { "type": "string", "pattern": "^[^/\\\\.][^\\\\]*\\.cmake$" },
         "path": { "type": "string", "minLength": 1 },
         "dependencies": { "$ref": "#/$defs/names" }
       },
