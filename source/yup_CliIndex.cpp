@@ -52,6 +52,27 @@ String getCliDefaultRegistry()
     return SystemStats::getEnvironmentVariable ("YUP_REGISTRY", "https://kunitoki.github.io/yup-marketplace/index/v1/");
 }
 
+Result downloadCliFile (const String& address, const File& destination)
+{
+    int status = 0;
+
+    const auto stream = URL (address).createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
+                                                             .withConnectionTimeoutMs (15000)
+                                                             .withNumRedirectsToFollow (5)
+                                                             .withStatusCode (&status));
+
+    if (stream == nullptr || status != 200)
+        return Result::fail ("can't download " + address + (status != 0 ? ": the server answered " + String (status) : String()));
+
+    destination.deleteFile();
+    FileOutputStream output (destination);
+
+    if (! output.openedOk() || output.writeFromInputStream (*stream, -1) < 0)
+        return Result::fail ("can't write " + destination.getFullPathName());
+
+    return Result::ok();
+}
+
 //==============================================================================
 
 CliIndex::CliIndex (String indexLocation, bool isOffline)

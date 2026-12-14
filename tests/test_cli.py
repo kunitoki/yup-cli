@@ -13,11 +13,13 @@ import hashlib
 import http.server
 import json
 import os
+import platform
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -2152,6 +2154,89 @@ class ResolverTests(RegistryTestCase):
         shutil.rmtree(self.root / "home")
         self.assertEqual(self.tool("update", env=environment, exit_code=5)["error"]["code"], "network")
         self.assertEqual(self.tool("update", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
+
+
+@unittest.skipIf(os.name == "nt", "the release of the test is a shell script, which Windows does not run")
+class SelfUpdateTests(CliTestCase):
+    """A copy of the tool that updates itself from releases served by a local server."""
+
+    def setUp(self):
+        super().setUp()
+        self.platform = "macos-universal" if sys.platform == "darwin" else "linux-arm64" if platform.machine() in ("aarch64", "arm64") else "linux-x64"
+        self.tool = self.root / "bin/yup"
+        self.tool.parent.mkdir()
+        shutil.copy2(BINARY, self.tool)
+
+        for folder, version in (("latest/download", "9.9.9"), ("download/v9.9.9", "9.9.9"), ("download/v9.0.0", "9.0.0")):
+            self.make_release(folder, version)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *args: http.server.SimpleHTTPRequestHandler(*args, directory=str(self.root / "releases")))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.environment = {"YUP_RELEASES": f"http://127.0.0.1:{server.server_address[1]}"}
+
+    def make_release(self, folder, version, platforms=None):
+        """A release whose yup is a script that tells its version, described as the release workflow does."""
+        release = self.root / "releases" / folder
+        release.mkdir(parents=True, exist_ok=True)
+        self.write("package/yup", f"#!/bin/sh\necho 'yup {version}'\n")
+        (self.root / "package/yup").chmod(0o755)
+
+        for name in platforms or [self.platform]:
+            with tarfile.open(release / f"yup-{name}.tar.gz", "w:gz") as archive:
+                archive.add(self.root / "package/yup", "yup")
+
+        subprocess.run([sys.executable, str(ROOT / "tools/make_release.py"), str(release), f"v{version}"], check=True, capture_output=True)
+
+    def update(self, *args, exit_code=0):
+        result = subprocess.run([str(self.tool), "self", "update", "--json", *args], env={**os.environ, **self.environment}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def version(self):
+        return subprocess.run([str(self.tool), "version"], capture_output=True, text=True, timeout=60).stdout.strip()
+
+    def test_self_update_replaces_the_binary_with_the_latest_release(self):
+        current = self.version()
+
+        document = self.update("--dry-run")
+        self.assertEqual(document["data"], {"from": current.removeprefix("yup "), "to": "9.9.9", "platform": self.platform, "executable": str(self.tool)})
+        self.assertEqual(self.version(), current)
+
+        self.assertEqual(self.update()["data"]["to"], "9.9.9")
+        self.assertEqual(self.version(), "yup 9.9.9")
+        self.assertTrue(os.access(self.tool, os.X_OK))
+        self.assertEqual(sorted(file.name for file in self.tool.parent.iterdir()), ["yup"])
+
+    def test_self_update_takes_the_release_it_is_given(self):
+        self.assertEqual(self.update("--to", "v9.0.0")["data"]["to"], "9.0.0")
+        self.assertEqual(self.version(), "yup 9.0.0")
+
+    def test_self_update_changes_nothing_when_there_is_nothing_to_take(self):
+        current = self.version()
+        self.make_release("latest/download", current.removeprefix("yup "))
+        self.assertEqual(self.run_tool("self", "update", env=self.environment).stdout, f"{current} is the latest release\n")
+
+        self.assertEqual(self.update("--to", "8.0.0", exit_code=10)["error"]["code"], "not_found")
+        self.assertEqual(self.update("--to", "newest", exit_code=2)["error"]["code"], "usage")
+        self.assertEqual(self.update("--offline", exit_code=5)["error"]["code"], "network")
+
+        self.make_release("latest/download", "9.9.9", platforms=["plan9-mips"])
+        self.assertEqual(self.update(exit_code=10)["error"]["message"], f"yup 9.9.9 has no binary for {self.platform}")
+        self.assertEqual(self.version(), current)
+
+    def test_self_update_refuses_an_archive_that_is_not_the_one_published(self):
+        current = self.version()
+        archive = self.root / f"releases/download/v9.9.9/yup-{self.platform}.tar.gz"
+        archive.write_bytes(archive.read_bytes() + b"more")
+
+        error = self.update(exit_code=6)["error"]
+        self.assertEqual(error["code"], "integrity")
+        self.assertIn("is not what was published", error["message"])
+        self.assertEqual((self.version(), sorted(file.name for file in self.tool.parent.iterdir())), (current, ["yup"]))
 
 
 if __name__ == "__main__":

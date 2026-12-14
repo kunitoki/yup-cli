@@ -32,6 +32,9 @@ yup::File getCliHomeFolder();
 /** The index of the registry used when a manifest names no other: YUP_REGISTRY, or the YUP marketplace. */
 yup::String getCliDefaultRegistry();
 
+/** Downloads what is at an address into a file, following redirections. */
+yup::Result downloadCliFile (const yup::String& address, const yup::File& destination);
+
 //==============================================================================
 /** The index of a registry, as docs/design/registry-and-index.md describes it.
 

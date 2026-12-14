@@ -106,6 +106,7 @@ CliCommand makeCliInfoCommand();
 CliCommand makeCliNewCommand();
 CliCommand makeCliOutdatedCommand();
 CliCommand makeCliSearchCommand();
+CliCommand makeCliSelfUpdateCommand();
 CliCommand makeCliWhyCommand();
 CliCommand makeCliRegistryBuildIndexCommand();
 CliCommand makeCliRegistryValidateCommand();

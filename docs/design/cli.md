@@ -41,6 +41,7 @@ The project is found by walking up from the working folder to the first
 | --- | --- |
 | `YUP_HOME` | Caches and configuration. Defaults to `~/.yup`. |
 | `YUP_REGISTRY` | Base URL of the default registry index, or the folder of one. |
+| `YUP_RELEASES` | Where the releases of the tool are, instead of `https://github.com/kunitoki/yup-cli/releases`: for `yup self update` and the install scripts. |
 | `YUP_REPOSITORY` | The git repository the releases of the framework come from, instead of `https://github.com/kunitoki/yup.git`. |
 | `YUP_TEMPLATE_REPOSITORY` | The git repository `yup new` takes its templates from, instead of `https://github.com/kunitoki/yup-template.git`. |
 | `YUP_OFFLINE` | `1` is `--offline`. |
@@ -224,7 +225,7 @@ never needs them: `cmake` on its own builds it.
 | `yup schema [<name>]` | Prints a JSON Schema: `manifest`, `lock`, `output`, `template`, or the `data` of a command. |
 | `yup completions <shell>` | Prints a completion script for `bash`, `zsh`, `fish` or `powershell`. |
 | `yup mcp` | Serves the commands as MCP tools over stdio. |
-| `yup self update` | Replaces the binary with the latest release, after verifying it. `--version <version>`. |
+| `yup self update` | Replaces the binary with the latest release, after checking its checksum. `--to <version>` takes another release, `--dry-run` tells which. |
 | `yup cache dir`, `yup cache clean` | Shows or empties `YUP_HOME/cache`. |
 
 ## For agents
