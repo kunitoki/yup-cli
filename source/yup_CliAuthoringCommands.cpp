@@ -589,7 +589,7 @@ CliResult runModuleNew (const CliContext& context)
     header << "/*\n  BEGIN_YUP_MODULE_DECLARATION\n\n"
            << "    ID:               " << name << "\n"
            << "    vendor:           " << vendor << "\n"
-           << "    version:          0.1.0\n"
+           << "    version:          " << cliInitialVersion << "\n"
            << "    name:             " << name << "\n"
            << "    description:      " << summary << "\n"
            << "    license:          " << license << "\n\n"
@@ -622,7 +622,7 @@ CliResult runModuleNew (const CliContext& context)
          << (license == "ISC" ? "" : "\nAdd a LICENSE file with the text of " + license)
          << "\n\nyup add " << name << " --path <the folder>   uses it in a project\nyup module check                        tells when it is ready to publish";
 
-    return CliResult::ok (makeCliObject ({ { "name", name }, { "root", folder.getFullPathName() }, { "version", "0.1.0" } }), text);
+    return CliResult::ok (makeCliObject ({ { "name", name }, { "root", folder.getFullPathName() }, { "version", cliInitialVersion } }), text);
 }
 
 } // namespace

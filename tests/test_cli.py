@@ -204,6 +204,18 @@ class CliTests(CliTestCase):
             self.assertRegex(result.stdout, r"^yup \d+\.\d+\.\d+\n$")
             self.assertEqual(result.stderr, "")
 
+    def test_version_is_the_one_of_the_version_file_wherever_the_tool_tells_it(self):
+        version = (ROOT / "VERSION").read_text().strip()
+        self.assertEqual(self.run_tool("version").stdout, f"yup {version}\n")
+        self.assertEqual(self.run_json("help")["data"]["version"], version)
+
+        # The locks the tool writes tell which version wrote them
+        self.write("framework/modules/yup_core/yup_core.h", declaration("yup_core", "yup", "9.1.0", ""))
+        self.write("framework/CMakeLists.txt", "project (yup)\n")
+        self.write("project/yup.yaml", "manifest: 1\n\nproject:\n  name: Demo\n  version: 3.2.1\n\nyup:\n  path: ../framework\n\ndependencies:\n  yup_core:\n")
+        self.assertEqual(self.run_tool("-C", "project", "sync").returncode, 0)
+        self.assertEqual(json.loads((self.root / "project/yup.lock").read_text())["generator"], f"yup {version}")
+
     def test_version_as_json_tells_the_tool_and_the_framework_it_was_built_with(self):
         document = self.run_json("version")
         self.assertEqual(document["command"], "version")

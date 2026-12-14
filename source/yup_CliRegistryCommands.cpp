@@ -811,7 +811,7 @@ CliResult runBuildIndex (const CliContext& context)
     if (website.isNotEmpty())
         config->setProperty ("website", website);
 
-    config->setProperty ("minimumCli", "0.1.0");
+    config->setProperty ("minimumCli", cliIndexMinimumVersion);
     config->setProperty ("generated", String (generated));
 
     Array<var> releaseObjects;

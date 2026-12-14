@@ -26,6 +26,12 @@ test_bootstrap: build
 run *ARGS: build
   {{binary}} {{ARGS}}
 
+[doc("set the version of the tool: the build, the locks it writes and the tag of a release follow the VERSION file")]
+bump VERSION:
+  @echo "{{VERSION}}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "a version is MAJOR.MINOR.PATCH, and this is '{{VERSION}}'"; exit 1; }
+  echo "{{VERSION}}" > VERSION
+  @echo "Commit VERSION, then tag the commit v{{VERSION}} to release it"
+
 [doc("check the schemas and the examples of the formats")]
 check:
   uv run tools/check_examples.py

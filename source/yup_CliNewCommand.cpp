@@ -344,7 +344,7 @@ CliResult runNew (const CliContext& context)
     CliManifestEditor editor (chosen.value->source.getChildFile ("yup.yaml").loadFileAsString());
     const auto quote = CliManifestEditor::quoteYaml;
 
-    std::vector<std::pair<StringArray, String>> changes { { { "project", "name" }, quote (name) }, { { "project", "version" }, "0.1.0" } };
+    std::vector<std::pair<StringArray, String>> changes { { { "project", "name" }, quote (name) }, { { "project", "version" }, cliInitialVersion } };
 
     if (company.isNotEmpty())
         changes.push_back ({ { "project", "company" }, quote (company) });

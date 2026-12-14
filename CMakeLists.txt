@@ -19,9 +19,15 @@
 
 cmake_minimum_required (VERSION 3.31)
 
-# ==== Prepare target
+# ==== Prepare target: the VERSION file is the one place that tells the version of the tool
 set (target_name yup_cli)
-set (target_version "0.1.0")
+file (STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" target_version LIMIT_COUNT 1)
+string (STRIP "${target_version}" target_version)
+set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/VERSION")
+
+if (NOT target_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message (FATAL_ERROR "VERSION must be MAJOR.MINOR.PATCH, and it is '${target_version}'")
+endif()
 
 project (${target_name} VERSION ${target_version})
 

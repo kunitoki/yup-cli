@@ -184,7 +184,7 @@ CliResult runInit (const CliContext& context)
         frameworkYaml = "version: " + CliManifestEditor::quoteYaml ("^" + newest->toString());
     }
 
-    const auto manifestText = "manifest: 1\n\nproject:\n  name: " + CliManifestEditor::quoteYaml (name) + "\n  version: 0.1.0\n\nyup:\n  " + frameworkYaml + "\n\ndependencies:\n";
+    const auto manifestText = "manifest: 1\n\nproject:\n  name: " + CliManifestEditor::quoteYaml (name) + "\n  version: " + cliInitialVersion + "\n\nyup:\n  " + frameworkYaml + "\n\ndependencies:\n";
 
     if (isDryRun)
         return CliResult::ok (makeCliObject ({ { "root", root.getFullPathName() }, { "manifest", manifestText } }), "Would write yup.yaml:\n\n" + manifestText.trimEnd());

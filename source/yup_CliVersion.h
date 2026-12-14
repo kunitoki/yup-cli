@@ -27,6 +27,13 @@
 #include <vector>
 
 //==============================================================================
+/** The version a new project or a new module starts with. It is not the version of the tool, which is YUP_CLI_VERSION. */
+inline constexpr const char* cliInitialVersion = "0.1.0";
+
+/** The oldest version of the tool that reads the index of a registry as it is written now: it only moves with the format. */
+inline constexpr const char* cliIndexMinimumVersion = "0.1.0";
+
+//==============================================================================
 /** A semantic version: MAJOR.MINOR.PATCH with an optional pre-release. */
 struct CliVersion
 {

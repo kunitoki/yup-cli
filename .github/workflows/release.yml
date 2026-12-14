@@ -58,6 +58,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check that the tag is the version of the VERSION file
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || { echo "::error::the tag is $GITHUB_REF_NAME and VERSION is $(cat VERSION): run 'just bump', commit, then tag"; exit 1; }
+
       - name: Install dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev

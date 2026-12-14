@@ -44,8 +44,9 @@ against the checksums of the release and put it in `~/.yup/bin`.
 `YUP_VERSION` takes another release and `YUP_INSTALL_DIR` another folder.
 `yup self update` moves an installed tool to the latest release.
 
-A release is made by pushing a tag `v<version>`, the version of
-`CMakeLists.txt`: the `Release` workflow builds the binaries for macOS
+The version of the tool is the one of the `VERSION` file, and nowhere else:
+`just bump 0.2.0` changes it. A release is made by committing that file and
+pushing the tag `v<version>`: the `Release` workflow builds the binaries for macOS
 (universal), Linux and Windows (x64 and arm64), attests where they were built
 and publishes them with `checksums.txt` and `release.json`.
 
