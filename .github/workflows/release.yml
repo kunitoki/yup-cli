@@ -61,7 +61,11 @@ jobs:
       - name: Check that the tag is the version of the VERSION file
         if: github.ref_type == 'tag'
         shell: bash
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || { echo "::error::the tag is $GITHUB_REF_NAME and VERSION is $(cat VERSION): run 'just bump', commit, then tag"; exit 1; }
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME and VERSION is $(cat VERSION): run 'just bump', commit, then tag"
+            exit 1
+          fi
 
       - name: Install dependencies
         if: runner.os == 'Linux'
