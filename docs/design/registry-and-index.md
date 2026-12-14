@@ -355,6 +355,8 @@ newest first:
 - A yanked version has `yanked` with its reason.
 - A version with CMake support has `cmake`, the path of its CMake file. Its
   entry in `modules.json` has `"cmake": true`.
+- A module with an icon has it in its entry of `modules.json` too, as `icon`, so
+  that a list of modules shows it without reading every module.
 
 ### `yup.json`
 

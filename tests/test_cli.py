@@ -1844,6 +1844,23 @@ class IndexTests(RegistryTestCase):
         text = self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--repository", "https://git.example/market.git", env=self.environment).stdout
         self.assertEqual(text, f"Wrote the index of 2 modules and 2 versions to {self.root / 'site/index/v1'}\n")
 
+    def test_build_index_copies_the_images_and_tells_the_icon_in_the_list(self):
+        images = self.market / "registry/modules/acme_gain/images"
+        images.mkdir()
+        (images / "icon.png").write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 256, 256) + bytes(64))
+        (images / "cover.jpg").write_bytes(bytes(1024))
+        with (self.market / "registry/modules/acme_gain/module.yaml").open("a") as module:
+            module.write("images:\n  icon: images/icon.png\n  cover: images/cover.jpg\n")
+        self.commit(self.market, "images")
+
+        self.build_index()
+        modules = {module["name"]: module for module in self.read("modules.json", "modules")["modules"]}
+        self.assertEqual(modules["acme_gain"]["icon"], "assets/acme_gain/icon.png")
+        self.assertNotIn("icon", modules["acme_core"])
+        self.assertEqual(self.read("modules/acme_gain.json", "module")["images"], {"icon": "assets/acme_gain/icon.png", "cover": "assets/acme_gain/cover.jpg"})
+        self.assertEqual((self.root / "site/index/v1/assets/acme_gain/icon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertTrue((self.root / "site/index/v1/assets/acme_gain/cover.jpg").exists())
+
     def test_build_index_keeps_every_version_and_tells_the_latest_that_can_be_used(self):
         published = self.git(self.market, "rev-parse", "HEAD")
 

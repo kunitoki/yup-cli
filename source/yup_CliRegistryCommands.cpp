@@ -816,6 +816,10 @@ CliResult runBuildIndex (const CliContext& context)
         if (latest->cmake.isNotEmpty())
             summary->setProperty ("cmake", true);
 
+        // A list of modules shows their icons without reading each module
+        if (images->hasProperty ("icon"))
+            summary->setProperty ("icon", images->getProperty ("icon"));
+
         if (entry.deprecated.isNotEmpty())
             summary->setProperty ("deprecated", entry.deprecated);
 

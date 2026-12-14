@@ -38,7 +38,7 @@ option (YUP_CLI_BUILD_TESTS "Build the unit tests of the tool" ON)
 # ==== Fetch YUP at a pinned commit (-DFETCHCONTENT_SOURCE_DIR_YUP=<dir> uses a local checkout instead)
 # Not a cache variable, so that a build folder follows the pin when it moves: -DYUP_CLI_YUP_COMMIT=<commit> overrides it
 if (NOT DEFINED YUP_CLI_YUP_COMMIT)
-    set (YUP_CLI_YUP_COMMIT "7c52220d0efa2969fb239c0d646c07d38d1a0d0d")
+    set (YUP_CLI_YUP_COMMIT "21a44882c92fb5c28dd0a0a855e414b0205f82d5")
 endif()
 
 include (FetchContent)

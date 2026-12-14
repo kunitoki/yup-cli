@@ -116,6 +116,15 @@ TEST_F (CliManifestTests, AcceptsTheSmallestManifests)
     EXPECT_EQ (problemsOf (String (projectYaml) + "dependencies:\n"), String()) << "an empty mapping";
 }
 
+TEST_F (CliManifestTests, ACommentCanHoldAColonAndASpace)
+{
+    const auto manifest = CliManifest::parse ("manifest: 1\nproject:\n  name: Demo # the name: no spaces\n  version: 1.0.0\nyup:\n  version: \"^2.0\" # which: any 2.x\n");
+
+    ASSERT_TRUE (manifest.wasOk()) << manifest.getErrorMessage();
+    EXPECT_EQ (manifest.getReference().project["name"].toString(), String ("Demo"));
+    EXPECT_EQ (manifest.getReference().framework.range, String ("^2.0"));
+}
+
 TEST_F (CliManifestTests, NeedsEitherAProjectOrAModule)
 {
     EXPECT_TRUE (problemsOf ("manifest: 1\nyup:\n  version: ^2.0\n").contains ("either project or module"));

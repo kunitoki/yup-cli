@@ -52,8 +52,9 @@ and publishes them with `checksums.txt` and `release.json`.
 
 ## Status
 
-Early. Projects work with a framework and modules that are folders or git
-repositories; the registry comes next:
+Early, and released. Projects, templates, the registry tools and the
+[marketplace](https://kunitoki.github.io/yup-marketplace/) work; the marketplace
+has no module yet:
 
 | Area | State |
 | --- | --- |
@@ -64,9 +65,9 @@ repositories; the registry comes next:
 | Projects: `new`, `init`, `add`, `remove`, `set`, `update`, `sync`, `list`, `tree`, `graph`, `metadata`, `get` | Implemented |
 | Registry: `registry validate` and `registry build-index` | Implemented |
 | Registry modules in projects: the resolver and the index over HTTP with a cache, `search`, `info`, `outdated`, `why` | Implemented |
-| The release workflow, the install scripts and `self update` | Written; no release was made yet |
-| Publishing: `module new`, `publish`, `yank` | Implemented; never run against GitHub |
-| The workflows and the website of the marketplace, build wrappers, `mcp`, `schema` | Next |
+| Releases for macOS, Linux and Windows, the install scripts and `self update` | Implemented |
+| Publishing: `module new`, `publish`, `yank` | Implemented; no module was published with them yet |
+| Build wrappers (`build`, `run`, `test`, `doctor`), `mcp`, `schema`, shell completions | Next |
 
 ## Design
 

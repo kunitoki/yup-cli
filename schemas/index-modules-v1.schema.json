@@ -28,6 +28,7 @@
           "license": { "type": "string", "minLength": 1 },
           "updated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
           "cmake": { "const": true },
+          "icon": { "type": "string", "pattern": "^assets/" },
           "deprecated": { "type": "string", "minLength": 1 }
         }
       }
