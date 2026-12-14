@@ -1,0 +1,63 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <yup_core/yup_core.h>
+
+#include <vector>
+
+//==============================================================================
+/** Whether git can be run: the executable of the YUP_GIT environment variable, or "git". */
+bool isCliGitAvailable();
+
+/** Runs git with the arguments given and returns what it printed, or what it said when it failed. */
+yup::ResultValue<yup::String> runCliGit (const yup::StringArray& arguments);
+
+//==============================================================================
+/** A tag of a repository, with the commit it points to. */
+struct CliGitTag
+{
+    /** The name of the tag. */
+    yup::String name;
+    /** The commit the tag points to. */
+    yup::String commit;
+};
+
+/** Lists the tags of a repository, without cloning it. */
+yup::ResultValue<std::vector<CliGitTag>> listCliGitTags (const yup::String& repository);
+
+/** The commit a reference of a repository points to, without cloning it.
+
+    The reference is "HEAD", "refs/heads/<branch>" or "refs/tags/<tag>". The commit is empty
+    when the repository has no such reference.
+*/
+yup::ResultValue<yup::String> findCliGitCommit (const yup::String& repository, const yup::String& reference);
+
+/** Whether a text is a full commit id: 40 lowercase hex digits. */
+bool isCliGitCommit (const yup::String& text);
+
+/** Makes a folder the checkout of one commit of a repository, fetching nothing else.
+
+    The folder is emptied first. Files have the line endings they are committed with, on
+    every platform, as docs/design/manifest-and-lock.md asks.
+*/
+yup::Result checkoutCliGitCommit (const yup::String& repository, const yup::String& commit, const yup::File& folder);

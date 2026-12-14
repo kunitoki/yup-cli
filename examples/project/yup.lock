@@ -90,6 +90,7 @@
       "version": "1.1.0",
       "source": "git",
       "git": "https://github.com/acme/meters.git",
+      "ref": "refs/tags/v1.1.0",
       "commit": "456789abcdef0123456789abcdef0123456789ab",
       "subdir": "acme_meters",
       "treeHash": "sha256-16239d28de553b1f03f1cf8aa46ee3b96e253f6bb3e521999f523ef9edd75e8b",

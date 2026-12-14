@@ -103,7 +103,7 @@ The framework the project builds with. Exactly one of:
 | Form | Meaning |
 | --- | --- |
 | `version: <range>` | A release of `https://github.com/kunitoki/yup.git`: the newest tag `v<version>` matching the range. |
-| `git: <url>` with one of `rev`, `tag`, `branch` | A fork or an unreleased commit. Without a ref, the default branch. |
+| `git: <url>` with one of `rev`, `tag`, `branch` | A fork or an unreleased commit. `rev` is a full commit id. Without a ref, the default branch. |
 | `path: <dir>` | A local checkout, relative to the manifest. Never fetched nor pinned. |
 
 Releases are found with `git ls-remote --tags`, so no registry is needed to pin
@@ -223,6 +223,10 @@ Rules that `yup module check` enforces:
 A dependency fetched from git or from a path that has no `yup.yaml` is taken
 with the dependency names of its declaration, in any version.
 
+A module folder has no lock of its own, since everything in it is part of its
+tree hash. A module is built and tested from a project that depends on it by
+`path`.
+
 ### Editing by the CLI
 
 `yup add`, `yup remove` and `yup set` change single lines, so comments, order
@@ -242,7 +246,9 @@ that its comments are lost.
 - Yanked versions are never chosen. One already in the lock stays, with a
   warning.
 - With an existing lock, locked versions are kept when they still satisfy the
-  manifest. `yup update` is what moves them.
+  manifest: a release still in its range, a branch that is still the one asked
+  for. `yup update` is what moves them. A tag or a `rev` is always what the
+  manifest says.
 
 ## Lock: `yup.lock`
 
@@ -301,17 +307,18 @@ A package has `name`, `vendor`, `version`, `dependencies` (names, sorted) and a
 | `source` | Extra keys |
 | --- | --- |
 | `registry` | `registry`, `git`, `commit`, `subdir`, `treeHash` |
-| `git` | `git`, `commit`, `subdir`, `treeHash` |
+| `git` | `git`, `ref`, `commit`, `subdir`, `treeHash` |
 | `path` | `path`, relative to the lock with `/` separators |
 
-`commit` is always a full 40 digit commit id. Framework modules are not
+`commit` is always a full 40 digit commit id. `ref` is the branch or the tag it
+was found at, as `refs/heads/main`, `refs/tags/v1.1.0` or `HEAD`, and is left
+out for a `rev`. A pin is kept only while the manifest asks for the same
+repository and reference, so going from a tag to a branch looks the commit up
+again. A framework from `git` has `ref` too. Framework modules are not
 packages: the bootstrap checks that the pinned framework has them.
 
 A package that brings CMake functions also has `cmake`, the path of its CMake
 file in the module folder. See [Modules with CMake support](module-cmake.md).
-
-The lock of a module manifest has no `project` and no product sections. It only
-serves the tests and examples of the module.
 
 ### Manifest hash
 
@@ -402,14 +409,19 @@ Including it:
 
 `yup_bootstrap_dependencies()`:
 
-1. Uses the framework at its `path`, or fetches it into `.yup/yup` at the locked
-   commit, then includes its `cmake/yup.cmake` and adds its modules.
-2. For each package: uses its `path`, or fetches the module folder into
+1. Enables the Objective-C languages on Apple platforms, which the modules of
+   YUP need and only the project can enable for its own targets.
+2. Uses the framework at its `path`, or fetches it into `.yup/yup` at the locked
+   commit, then adds it with `add_subdirectory`. A project sets the options of
+   YUP before the call: only its examples and tests are turned off by default.
+3. For each package: uses its `path`, or fetches the module folder into
    `.yup/packages/<name>` when its stamp does not match the lock, verifies the
    tree hash, then calls `yup_add_module` and aliases it as `<vendor>::<name>`.
-3. Includes the `cmake` file of each package that has one, dependencies first.
+   A package is added after the packages it depends on.
 4. Fails when a direct dependency is neither a package nor a module of the
    framework.
+5. Includes the `cmake` file of each package that has one, dependencies first,
+   in the scope of the project.
 
 `YUP_PROJECT_MODULES` holds target names, so a target never changes when
 dependencies do.

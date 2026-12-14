@@ -32,7 +32,7 @@ struct CliTreeFile
 {
     /** The path relative to the folder, in UTF-8 with forward slashes. */
     std::string path;
-
+    /** The file within the tree, as its tree hash sees it. */
     yup::File file;
 };
 

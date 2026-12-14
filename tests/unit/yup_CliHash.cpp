@@ -45,7 +45,12 @@ protected:
     {
         const auto file = folder.getChildFile (path);
         ASSERT_TRUE (file.getParentDirectory().createDirectory().wasOk());
-        ASSERT_TRUE (file.replaceWithData (text.data(), text.size()));
+
+        // Replacing a file with no data deletes it
+        if (text.empty())
+            ASSERT_TRUE (file.create().wasOk());
+        else
+            ASSERT_TRUE (file.replaceWithData (text.data(), text.size()));
     }
 
     /** The module of the example of docs/design/manifest-and-lock.md. */

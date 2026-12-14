@@ -33,18 +33,24 @@ struct CliVersion
     /** Parses a full version such as "1.2.3" or "1.2.3-beta.1", or returns nullopt. */
     static std::optional<CliVersion> parse (const yup::String& text);
 
+    /** Converts the version to a string such as "1.2.3" or "1.2.3-beta.1". */
     yup::String toString() const;
 
     /** Orders two versions by the precedence of semantic versioning: negative, zero or positive. */
     int compare (const CliVersion& other) const;
 
+    /** Equality comparison operator. */
     bool operator== (const CliVersion& other) const { return compare (other) == 0; }
-
+    /** Less-than comparison operator. */
     bool operator< (const CliVersion& other) const { return compare (other) < 0; }
 
+    /** Major version number. */
     int majorNumber = 0;
+    /** Minor version number. */
     int minorNumber = 0;
+    /** Patch version number. */
     int patchNumber = 0;
+    /** Pre-release identifier, if any. */
     yup::String prerelease;
 };
 

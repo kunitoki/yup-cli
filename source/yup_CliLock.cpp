@@ -90,6 +90,7 @@ ResultValue<CliLock> CliLock::parse (const String& jsonText)
     lock.framework.source = framework["source"].toString();
     lock.framework.version = framework["version"].toString();
     lock.framework.git = framework["git"].toString();
+    lock.framework.reference = framework["ref"].toString();
     lock.framework.commit = framework["commit"].toString();
     lock.framework.path = framework["path"].toString();
 
@@ -117,6 +118,7 @@ ResultValue<CliLock> CliLock::parse (const String& jsonText)
             package.source = item["source"].toString();
             package.registry = item["registry"].toString();
             package.git = item["git"].toString();
+            package.reference = item["ref"].toString();
             package.commit = item["commit"].toString();
             package.subdir = item["subdir"].toString();
             package.treeHash = item["treeHash"].toString();
@@ -164,7 +166,7 @@ String CliLock::toString() const
             root->setProperty (name, *section);
 
     DynamicObject::Ptr frameworkObject = new DynamicObject();
-    setTexts (*frameworkObject, { { "source", &framework.source }, { "version", &framework.version }, { "git", &framework.git }, { "commit", &framework.commit }, { "path", &framework.path } });
+    setTexts (*frameworkObject, { { "source", &framework.source }, { "version", &framework.version }, { "git", &framework.git }, { "ref", &framework.reference }, { "commit", &framework.commit }, { "path", &framework.path } });
     root->setProperty ("yup", var (frameworkObject.get()));
 
     root->setProperty ("dependencies", var (dependencies));
@@ -189,7 +191,7 @@ String CliLock::toString() const
         sortedDependencies.sort (false);
 
         DynamicObject::Ptr object = new DynamicObject();
-        setTexts (*object, { { "name", &package.name }, { "vendor", &package.vendor }, { "version", &package.version }, { "source", &package.source }, { "registry", &package.registry }, { "git", &package.git }, { "commit", &package.commit }, { "subdir", &package.subdir }, { "treeHash", &package.treeHash }, { "cmake", &package.cmake }, { "path", &package.path } });
+        setTexts (*object, { { "name", &package.name }, { "vendor", &package.vendor }, { "version", &package.version }, { "source", &package.source }, { "registry", &package.registry }, { "git", &package.git }, { "ref", &package.reference }, { "commit", &package.commit }, { "subdir", &package.subdir }, { "treeHash", &package.treeHash }, { "cmake", &package.cmake }, { "path", &package.path } });
         object->setProperty ("dependencies", var (sortedDependencies));
 
         packageObjects.add (var (object.get()));

@@ -49,8 +49,11 @@ enum class CliErrorCode
 /** An exit code of the process, as `yup help` tells about it. */
 struct CliExitCode
 {
+    /** The numeric exit code of the process. */
     int code;
+    /** The name of the exit code. */
     const char* name;
+    /** A short summary of the exit code. */
     const char* summary;
 };
 
@@ -61,25 +64,60 @@ std::span<const CliExitCode> getCliExitCodes();
 /** A failure, told as a message and as what to do about it. */
 struct CliError
 {
+    /** The kind of failure. */
     CliErrorCode code = CliErrorCode::internal;
+    /** A human-readable message describing the failure. */
     yup::String message;
+    /** A hint about how to fix the failure. */
     yup::String hint;
-
     /** Each thing that is wrong, for the failures that find more than one. */
     yup::StringArray problems;
+};
+
+/** A value, or the failure that kept it from being made. */
+template <typename Value>
+struct CliOutcome
+{
+    /** Creates an outcome holding a value. */
+    CliOutcome (Value valueToHold)
+        : value (std::move (valueToHold))
+    {
+    }
+
+    /** Creates an outcome holding a failure. */
+    CliOutcome (CliError failure)
+        : error (std::move (failure))
+    {
+    }
+
+    /** Whether the outcome is a failure. */
+    bool failed() const { return error.has_value(); }
+
+    /** The value held by the outcome, if it succeeded. */
+    std::optional<Value> value;
+    /** The failure held by the outcome, if it failed. */
+    std::optional<CliError> error;
 };
 
 //==============================================================================
 /** What a command gives back: its result as an object and as text, or the reason it failed. */
 struct CliResult
 {
+    /** Creates a successful result with the given data and text. */
     static CliResult ok (yup::var data, yup::String text);
+    /** Creates a failed result with the given error code, message and optional hint. */
     static CliResult fail (CliErrorCode code, yup::String message, yup::String hint = {});
+    /** Creates a failed result with the given error object. */
+    static CliResult fail (CliError error);
 
+    /** Whether the result is a failure. */
     bool failed() const { return error.has_value(); }
 
+    /** The result of the command as an object. */
     yup::var data;
+    /** The result of the command as text. */
     yup::String text;
+    /** The failure held by the result, if it failed. */
     std::optional<CliError> error;
 };
 

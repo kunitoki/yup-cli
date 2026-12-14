@@ -73,6 +73,13 @@ CliResult CliResult::fail (CliErrorCode code, String message, String hint)
     return result;
 }
 
+CliResult CliResult::fail (CliError error)
+{
+    CliResult result;
+    result.error = std::move (error);
+    return result;
+}
+
 //==============================================================================
 
 int printCliResult (const CliResult& result, const String& command, bool asJson)

@@ -64,10 +64,23 @@ yup_standalone_app (
         yup::yup_core
         yup::yup_yaml)
 
+# ==== Embed the CMake bootstrap the tool writes into projects, as the bytes of its text
+set (bootstrap_file "${CMAKE_CURRENT_LIST_DIR}/cmake/yup_bootstrap.cmake")
+set (generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${bootstrap_file}")
+
+file (READ "${bootstrap_file}" bootstrap_bytes HEX)
+string (REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bootstrap_bytes "${bootstrap_bytes}")
+file (CONFIGURE
+    OUTPUT "${generated_dir}/yup_CliBootstrapData.h"
+    CONTENT "static const unsigned char yupCliBootstrapData[] = { ${bootstrap_bytes} 0 };\n"
+    @ONLY)
+
 # ==== Prepare sources
 file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
 source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources})
 target_sources (${target_name} PRIVATE ${sources})
+target_include_directories (${target_name} PRIVATE "${generated_dir}")
 target_compile_definitions (${target_name} PRIVATE YUP_CLI_VERSION="${target_version}")
 
 # ==== Unit tests: the sources of the tool but its entry point, with the tests of tests/unit
@@ -99,7 +112,7 @@ if (YUP_CLI_BUILD_TESTS)
 
     source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${test_sources})
     target_sources (${tests_target_name} PRIVATE ${tested_sources} ${test_sources})
-    target_include_directories (${tests_target_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/source")
+    target_include_directories (${tests_target_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/source" "${generated_dir}")
     target_link_libraries (${tests_target_name} PRIVATE GTest::gtest GTest::gtest_main)
     target_compile_definitions (${tests_target_name} PRIVATE
         YUP_CLI_VERSION="${target_version}"

@@ -29,6 +29,7 @@
 /** A dependency of a manifest: a module and where it comes from. */
 struct CliDependency
 {
+    /** The kind of dependency. */
     enum class Kind
     {
         automatic, ///< Nothing is said: a module of the framework, or the newest of a registry
@@ -37,25 +38,37 @@ struct CliDependency
         path       ///< A local folder
     };
 
+    /** The name of the dependency. */
     yup::String name;
+    /** The kind of dependency. */
     Kind kind = Kind::automatic;
 
+    /** The version range, for registry dependencies. */
     yup::String range;
+    /** The registry name, for registry dependencies. */
     yup::String registry;
 
+    /** The URL of the git repository, for git dependencies. */
     yup::String git;
+    /** The commit, for git dependencies. */
     yup::String rev;
+    /** The tag, for git dependencies. */
     yup::String tag;
+    /** The branch, for git dependencies. */
     yup::String branch;
+    /** The subdirectory within the repository, for git dependencies. */
     yup::String subdir;
 
+    /** The local path, for path dependencies. */
     yup::String path;
 };
 
 /** A named set of extra dependencies of a manifest, such as "test". */
 struct CliDependencyGroup
 {
+    /** The name of the dependency group. */
     yup::String name;
+    /** The dependencies of the group. */
     std::vector<CliDependency> dependencies;
 };
 
@@ -63,6 +76,7 @@ struct CliDependencyGroup
 /** The framework a manifest asks for. */
 struct CliFramework
 {
+    /** The kind of framework specification. */
     enum class Kind
     {
         version, ///< A range of releases
@@ -70,15 +84,22 @@ struct CliFramework
         path     ///< A local checkout
     };
 
+    /** The kind of framework specification. */
     Kind kind = Kind::version;
 
+    /** The version range, for version-based framework specifications. */
     yup::String range;
 
+    /** The URL of the git repository, for git-based framework specifications. */
     yup::String git;
+    /** The commit, for git-based framework specifications. */
     yup::String rev;
+    /** The tag, for git-based framework specifications. */
     yup::String tag;
+    /** The branch, for git-based framework specifications. */
     yup::String branch;
 
+    /** The local path, for path-based framework specifications. */
     yup::String path;
 };
 
@@ -94,13 +115,21 @@ struct CliManifest
 
     /** The sections as they are written: mappings, or void for the ones the manifest doesn't have. */
     yup::var project;
+    /** The module information section of the manifest. */
     yup::var moduleInfo;
+    /** The app section of the manifest. */
     yup::var app;
+    /** The plugin section of the manifest. */
     yup::var plugin;
+    /** The custom section of the manifest. */
     yup::var custom;
 
+    /** The framework specification of the manifest. */
     CliFramework framework;
+    /** The dependencies of the manifest. */
     std::vector<CliDependency> dependencies;
+    /** The dependency groups of the manifest. */
     std::vector<CliDependencyGroup> groups;
+    /** The registries of the manifest. */
     yup::StringPairArray registries = yup::StringPairArray (false);
 };

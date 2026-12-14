@@ -32,10 +32,9 @@ struct CliOption
 {
     /** The option and its alternatives, separated by pipes: "--quiet|-q". */
     const char* names;
-
     /** What it takes, such as "<dir>", or an empty string when it takes nothing. */
     const char* value;
-
+    /** A short summary of what the option does. */
     const char* summary;
 };
 
@@ -43,18 +42,26 @@ struct CliOption
 /** The options every command takes. */
 struct CliGlobalOptions
 {
+    /** Whether to output JSON. */
     bool json = false;
+    /** Whether to suppress non-error output. */
     bool quiet = false;
+    /** Whether to output verbose information. */
     bool verbose = false;
+    /** Whether to disable interactive prompts. */
     bool noInput = false;
+    /** Whether to operate offline. */
     bool offline = false;
+    /** The color mode: "auto", "always" or "never". */
     yup::String color = "auto";
 };
 
 /** What a command runs with: the global options, and its own arguments without its name. */
 struct CliContext
 {
+    /** The global options the command runs with. */
     CliGlobalOptions options;
+    /** The arguments of the command, without its name. */
     yup::ArgumentList arguments;
 };
 
@@ -68,11 +75,13 @@ struct CliCommand
     /** What follows the name in its usage, such as "<name>". */
     const char* arguments;
 
+    /** A short summary of what the command does. */
     const char* summary;
 
     /** The options it takes besides the global ones: any other option is refused before it runs. */
     std::vector<CliOption> options;
 
+    /** The function that runs the command. */
     std::function<CliResult (const CliContext&)> run;
 };
 
@@ -86,6 +95,11 @@ const CliCommand* findCliCommand (const yup::String& name);
 const std::vector<CliOption>& getCliGlobalOptions();
 
 //==============================================================================
+CliCommand makeCliGetCommand();
 CliCommand makeCliHelpCommand();
+CliCommand makeCliListCommand();
+CliCommand makeCliMetadataCommand();
 CliCommand makeCliModuleCheckCommand();
+CliCommand makeCliSyncCommand();
+CliCommand makeCliTreeCommand();
 CliCommand makeCliVersionCommand();

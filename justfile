@@ -2,6 +2,7 @@ yup_path := env("YUP_PATH", "")
 yup_source := if yup_path == "" { "" } else { "-DFETCHCONTENT_SOURCE_DIR_YUP=" + absolute_path(yup_path) }
 binary := if os() == "windows" { "build/Release/yup.exe" } else { "build/yup" }
 unit_tests := if os() == "windows" { "build/Release/yup_cli_tests.exe" } else { "build/yup_cli_tests" }
+yup_checkout := if yup_path == "" { "build/_deps/yup-src" } else { yup_path }
 
 [doc("list available recipes")]
 default:
@@ -16,6 +17,10 @@ build:
 test FILTER="*": build
   {{unit_tests}} --gtest_filter={{FILTER}}
   uv run tests/test_cli.py {{binary}}
+
+[doc("build the tool, then build and run a real project through the bootstrap it writes (slow: it compiles yup_core)")]
+test_bootstrap: build
+  uv run tests/test_bootstrap.py {{binary}} {{yup_checkout}}
 
 [doc("build and run the tool")]
 run *ARGS: build
