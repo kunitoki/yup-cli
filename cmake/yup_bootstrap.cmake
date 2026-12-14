@@ -339,6 +339,17 @@ macro (yup_bootstrap_dependencies)
         enable_language (OBJC OBJCXX)
     endif()
 
+    # Makefiles and Ninja build one configuration, chosen when configuring. Without one neither
+    # NDEBUG nor a debug macro is defined, which the VST3 SDK refuses to compile: build Debug then
+    get_property (_yup_bootstrap_is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+
+    if (NOT _yup_bootstrap_is_multi_config AND NOT CMAKE_BUILD_TYPE)
+        set (CMAKE_BUILD_TYPE "Debug" CACHE STRING "The configuration to build: Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+        message (STATUS "yup: no CMAKE_BUILD_TYPE was given, building Debug")
+    endif()
+
+    unset (_yup_bootstrap_is_multi_config)
+
     _yup_bootstrap_add_dependencies (_yup_bootstrap_cmake_files)
 
     foreach (_yup_bootstrap_cmake_file IN LISTS _yup_bootstrap_cmake_files)

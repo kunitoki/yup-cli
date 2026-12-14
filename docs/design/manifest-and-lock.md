@@ -420,7 +420,10 @@ Including it:
 `yup_bootstrap_dependencies()`:
 
 1. Enables the Objective-C languages on Apple platforms, which the modules of
-   YUP need and only the project can enable for its own targets.
+   YUP need and only the project can enable for its own targets. With a
+   generator that builds one configuration (Makefiles, Ninja), it sets
+   `CMAKE_BUILD_TYPE` to `Debug` when none was given, so that a plain
+   `cmake -B build` builds: without a configuration the VST3 SDK does not compile.
 2. Uses the framework at its `path`, or fetches it into `.yup/yup` at the locked
    commit, then adds it with `add_subdirectory`. A project sets the options of
    YUP before the call: only its examples and tests are turned off by default.

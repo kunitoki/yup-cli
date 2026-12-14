@@ -177,8 +177,9 @@ class BootstrapTests(unittest.TestCase):
             raise AssertionError(f"{' '.join(map(str, command))} failed:\n{result.stdout[-4000:]}\n{result.stderr[-4000:]}")
         return result
 
-    def configure(self, *args):
-        return subprocess.run(["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release", *args], cwd=self.project, capture_output=True, text=True, timeout=1800)
+    def configure(self, *args, folder="build", build_type="Release"):
+        configuration = [f"-DCMAKE_BUILD_TYPE={build_type}"] if build_type else []
+        return subprocess.run(["cmake", "-S", ".", "-B", folder, *configuration, *args], cwd=self.project, capture_output=True, text=True, timeout=1800)
 
     def sync(self):
         return json.loads(self.run_checked([BINARY, "sync", "--json"], cwd=self.project).stdout)
@@ -215,6 +216,20 @@ class BootstrapTests(unittest.TestCase):
         executables = [file for file in (self.project / "build").rglob("Demo*") if file.is_file() and file.suffix in ("", ".exe") and "CMakeFiles" not in file.parts]
         self.assertEqual(len(executables), 1, executables)
         self.assertEqual(self.run_checked([str(executables[0])]).stdout.strip(), "hello from a path HELLO 0.3.0")
+
+    def test_1_b_a_plain_configure_builds_a_configuration(self):
+        configured = self.configure(folder="build-plain", build_type=None)
+        self.assertEqual(configured.returncode, 0, configured.stdout[-6000:] + configured.stderr[-6000:])
+
+        cache = (self.project / "build-plain/CMakeCache.txt").read_text()
+
+        if "CMAKE_CONFIGURATION_TYPES:" not in cache:
+            self.assertIn("CMAKE_BUILD_TYPE:STRING=Debug", cache)
+            self.assertIn("yup: no CMAKE_BUILD_TYPE was given, building Debug", configured.stdout)
+
+        # A configuration that is asked for is the one that is built
+        self.assertNotIn("no CMAKE_BUILD_TYPE", self.configure(folder="build-plain").stdout)
+        self.assertIn("CMAKE_BUILD_TYPE:STRING=Release", (self.project / "build-plain/CMakeCache.txt").read_text())
 
     def test_2_a_fresh_clone_fetches_what_the_lock_pins(self):
         """Without .yup, as after a clone, CMake fetches the package and checks it against the lock."""
