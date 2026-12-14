@@ -1847,6 +1847,13 @@ class IndexTests(RegistryTestCase):
 
     def test_build_index_refuses_what_makes_no_sense(self):
         self.assertEqual(self.build_index(repository=(), exit_code=2)["error"]["hint"], "--repository <url> tells where the registry is cloned from")
+
+        # The remote of the registry is where it is cloned from, as anyone can fetch it
+        self.git(self.market, "remote", "add", "origin", "git@git.example:acme/market.git")
+        self.build_index(repository=())
+        self.assertEqual(self.read("config.json", "config")["repository"], "https://git.example/acme/market.git")
+        self.assertEqual(self.read("modules/acme_core.json", "module")["versions"][0]["source"]["git"], "https://git.example/acme/market.git")
+        shutil.rmtree(self.root / "site")
         self.assertEqual(self.build_index("--offline", exit_code=5)["error"]["code"], "network")
         self.assertEqual(self.run_json("registry", "build-index", "market", exit_code=2)["error"]["code"], "usage")
 

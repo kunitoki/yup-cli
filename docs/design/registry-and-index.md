@@ -114,6 +114,11 @@ platforms: [mac, windows, linux]
 `yup publish` writes this file from the declaration and the manifest of the
 module, and copies `module.yaml`, the README and the images.
 
+`commit` is written between quotes: a commit made of digits alone would be read
+as a number. `license` is an expression of the open source licenses in common
+use (`MIT`, `Apache-2.0 OR MIT`, `GPL-3.0-or-later WITH ...`), or
+`LicenseRef-<name>` for one SPDX does not list.
+
 ### Hosted modules
 
 A module can keep its sources in the registry, under `hosted/<name>/`, instead
@@ -125,6 +130,9 @@ that added the version file, with `subdir: hosted/<name>`. The tree hash is
 checked at that commit. Later changes of `hosted/<name>/` belong to later
 versions and do not touch the ones already published.
 
+Only the commits of `main` itself count (`git log --first-parent`): for a pull
+request merged with its commits, the commit is the merge.
+
 ### Yanking
 
 A version is never removed, so that locks keep resolving. Setting `yanked` to a
@@ -133,8 +141,33 @@ working, with a warning.
 
 ## Rules
 
-`yup registry validate` checks a whole registry. With `--base <ref>` it also
-checks a change against the state it starts from.
+`yup registry validate` checks a whole registry: first what its files tell,
+then, with git and the network, the releases of the framework and the sources
+of every version. `--offline` stops after the files and says so in a warning.
+
+With `--base <ref>` it also checks a change against the state it starts from,
+which is the commit the working folder shares with that ref. Only the versions
+the change adds have their sources fetched, so a pull request is not failed by
+a repository of someone else that went away. `--author <login>` is who makes
+the change. The `change` of the JSON output tells what it does:
+
+```json
+{
+  "base": "0123456789abcdef0123456789abcdef01234567",
+  "vendors": ["acme"],
+  "newVendors": [],
+  "newModules": [],
+  "newVersions": [{ "module": "acme_knobs", "version": "0.4.3" }],
+  "yanked": [],
+  "outside": [],
+  "needsMaintainer": false,
+  "reasons": []
+}
+```
+
+`needsMaintainer` and its `reasons` apply the table of
+[Who can merge what](#who-can-merge-what). Problems are a failure, with the
+exit code 12 and one line each, starting with the file they are in.
 
 For every entry:
 
@@ -213,7 +246,14 @@ before it.
 
 ## Index
 
-Static files under `index/v1/`, generated from `main` and `builds`. The default
+Static files under `index/v1/`, generated from `main` and `builds` by
+`yup registry build-index --output index/v1`. The registry has to be valid and
+committed: dates and hosted sources come from its history. `--builds <dir>` is
+the folder of the build results (`builds/` of the registry otherwise), and
+`--repository <url>` where the registry is cloned from (its remote `origin`
+otherwise, as an `https://` URL), which is where hosted sources are fetched from.
+
+The default
 registry serves them at `https://kunitoki.github.io/yup-marketplace/index/v1/`.
 The CLI caches them with their ETags. A registry URL starting with `git+` is a
 repository holding the same files, cloned shallowly.
@@ -264,8 +304,9 @@ A CLI older than `minimumCli` stops and asks for `yup self update`.
 ```
 
 `latest` is the greatest version that is neither yanked nor a pre-release. `yup`,
-`platforms` and `license` are the ones of that version. A module with only
-yanked versions is left out.
+`platforms` and `license` are the ones of that version, and `updated` is the
+day it was published. A module without such a version is left out, and keeps
+its `modules/<name>.json` so that the locks that have it resolve.
 
 ### `modules/<name>.json`
 

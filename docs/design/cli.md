@@ -182,8 +182,8 @@ yup graph | dot -Tsvg -o modules.svg
 | --- | --- |
 | `yup search <words>...` | Searches names, summaries and keywords. `--category`, `--platform`, `--limit`. |
 | `yup info <module>[@<version>]` | Shows a module: versions, framework range, platforms, dependencies, links. |
-| `yup registry validate [<dir>]` | Checks a registry checkout. `--base <ref>` checks only what changed since that ref, with the rules for changes. |
-| `yup registry build-index [<dir>] --output <dir>` | Writes the static index of a registry. |
+| `yup registry validate [<dir>]` | Checks a registry checkout: its files, then the sources of its versions. `--base <ref>` also checks the change since that ref, and `--author <login>` tells whether who makes it owns what it changes. |
+| `yup registry build-index [<dir>] --output <dir>` | Writes the static index of a registry. `--builds <dir>`, `--repository <url>`, `--name <name>`, `--website <url>`. |
 
 ### Modules
 

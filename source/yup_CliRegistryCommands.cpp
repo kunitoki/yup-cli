@@ -602,6 +602,10 @@ CliResult runBuildIndex (const CliContext& context)
         if (const auto origin = runGit (*root.value, { "remote", "get-url", "origin" }); origin.wasOk())
             repository = origin.getReference().trim();
 
+    // Anyone fetches what the index points to: git@host:owner/name.git is https://host/owner/name.git
+    if (repository.startsWith ("git@") && repository.containsChar (':'))
+        repository = "https://" + repository.fromFirstOccurrenceOf ("@", false, false).replaceCharacter (':', '/');
+
     if (repository.isEmpty())
         return CliResult::fail (CliErrorCode::usage, "the registry has no remote named origin", "--repository <url> tells where the registry is cloned from");
 
