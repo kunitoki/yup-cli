@@ -110,6 +110,9 @@ struct CliManifest
     /** Reads a manifest. When it is not valid, the error message has one line for each problem found. */
     static yup::ResultValue<CliManifest> parse (const yup::String& yamlText);
 
+    /** Reads a mapping of dependencies as a manifest writes it, adding what it refuses to the problems. */
+    static std::vector<CliDependency> parseDependencies (const yup::var& value, const yup::String& where, yup::StringArray& problems);
+
     /** Whether it is the manifest of a module, and not the one of a project. */
     bool isModule() const { return moduleInfo.isObject(); }
 

@@ -56,6 +56,10 @@ ResultValue<std::vector<CliTreeFile>> listCliTreeFiles (const File& folder)
         if (file.isSymbolicLink())
             return makeResultValueFail (path + " is a symbolic link");
 
+        // CMake keeps file names in lists, which these characters split or join
+        if (name.containsAnyOf (";[]\\"))
+            return makeResultValueFail (path + " has a name with one of ; [ ] \\ in it, which CMake can't list");
+
         if (! entry.isDirectory())
             files.push_back ({ path.toStdString(), file });
     }

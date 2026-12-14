@@ -138,6 +138,25 @@ TEST_F (CliHashTests, ChangesWithTheContentAndTheNameOfAFile)
     EXPECT_NE (added.getReference(), String (specificationHash));
 }
 
+TEST_F (CliHashTests, FailsForANameCMakeCannotList)
+{
+    writeSpecificationExample();
+    EXPECT_TRUE (getCliTreeHash (folder).wasOk());
+
+    for (const auto* path : { "notes;draft.txt", "icon[32].png", "dsp/table].bin", "assets[old/logo.png" })
+    {
+        write (path, "data");
+
+        const auto hash = getCliTreeHash (folder);
+        EXPECT_TRUE (hash.failed()) << path;
+        EXPECT_TRUE (hash.getErrorMessage().contains ("CMake can't list")) << hash.getErrorMessage();
+
+        folder.getChildFile (path).deleteFile();
+        folder.getChildFile ("assets[old").deleteRecursively();
+        EXPECT_TRUE (getCliTreeHash (folder).wasOk()) << path;
+    }
+}
+
 TEST_F (CliHashTests, FailsForWhatIsNotAFolder)
 {
     EXPECT_TRUE (getCliTreeHash (folder.getChildFile ("missing")).failed());

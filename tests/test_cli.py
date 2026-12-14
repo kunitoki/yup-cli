@@ -376,6 +376,10 @@ class CliTests(CliTestCase):
         (folder / "LICENSE").unlink()
         self.assert_problem(self.module_problems(), "no LICENSE file")
 
+        self.write("acme_gain/dsp/table[1].bin", "data")
+        self.assert_problem(self.module_problems(), "dsp/table[1].bin has a name with one of ; [ ] \\ in it")
+        (folder / "dsp/table[1].bin").unlink()
+
         self.make_module(manifest=None)
         (folder / "yup.yaml").unlink()
         self.assert_problem(self.module_problems(), "there is no yup.yaml")
@@ -1309,10 +1313,10 @@ dependencies:
 
         document = self.new("Demo", "--template", "template", "--company", "My Company", "--bundle-id", "com.mycompany.demo", "--description", "A demo: with a colon")
         self.assertEqual(document["command"], "new")
-        self.assertEqual(document["data"], {"root": str(self.root / "Demo"), "name": "Demo", "template": str(self.root / "template"), "variant": "app-plugin", "files": 8})
+        self.assertEqual(document["data"], {"root": str(self.root / "Demo"), "name": "Demo", "template": str(self.root / "template"), "variant": "app-plugin", "files": 9})
 
         demo = self.root / "Demo"
-        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake", "notes/readme.txt",
+        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake", "notes/readme.txt",
                                             "scripts/build.sh", "source/app/main.cpp", "source/plugin/plugin.cpp", "yup.lock", "yup.yaml"])
 
         manifest = (demo / "yup.yaml").read_text(encoding="utf-8")
@@ -1347,10 +1351,29 @@ dependencies:
         self.assertEqual((document["data"]["variant"], document["data"]["root"]), ("app", str(self.root / "somewhere/else")))
 
         demo = self.root / "somewhere/else"
-        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
+        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
                                             "scripts/build.sh", "source/app/main.cpp", "yup.lock", "yup.yaml"])
         self.assertNotIn("plugin", (demo / "yup.yaml").read_text())
         self.assertNotIn("plugin", json.loads((demo / "yup.lock").read_text()))
+
+    def test_new_tells_agents_how_to_work_on_the_project_unless_the_template_does(self):
+        self.make_template()
+        self.new("Demo", "--template", "template", "--no-sync")
+
+        agents = (self.root / "Demo/AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue(agents.startswith("# AGENTS.md\n\nDemo is a YUP project"))
+        self.assertNotIn("\r", agents)
+
+        # Every command it names is one the tool has
+        commands = {command["name"] for command in self.run_json("help")["data"]["commands"]}
+        named = set(re.findall(r"`yup ([a-z]+)", agents))
+        self.assertGreater(len(named), 8)
+        self.assertEqual(named - commands, set())
+
+        self.write("template/AGENTS.md", "Rules of YupTemplate\n")
+        document = self.new("Other", "--template", "template", "--no-sync")
+        self.assertEqual(document["data"]["files"], 9)
+        self.assertEqual((self.root / "Other/AGENTS.md").read_text(), "Rules of Other\n")
 
     def test_new_without_git_nor_sync_only_copies(self):
         self.make_template()
@@ -1410,7 +1433,7 @@ dependencies:
         self.make_template()
 
         document = self.new("Demo", "--template", "template", "--dry-run")
-        self.assertEqual((document["data"]["variant"], document["data"]["files"]), ("app-plugin", 8))
+        self.assertEqual((document["data"]["variant"], document["data"]["files"]), ("app-plugin", 9))
         self.assertFalse((self.root / "Demo").exists())
 
     def test_new_leaves_nothing_when_the_project_cannot_be_locked(self):

@@ -232,7 +232,8 @@ never needs them: `cmake` on its own builds it.
   `yup_module_check`). The input schema is the options of the command, the result
   is the JSON document above. Commands that change files say so in their
   annotations.
-- `yup new` writes an `AGENTS.md` in the project that explains this workflow.
+- `yup new` writes an `AGENTS.md` in the project that explains this workflow,
+  unless the template has its own.
 
 ## Templates
 

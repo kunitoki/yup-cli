@@ -145,8 +145,8 @@ For every entry:
 - `license` is a valid SPDX expression and the module folder has a license file.
 - Every dependency is a module of the newest supported framework release, or a
   registry module with a version in range.
-- The folder has no symbolic links, no file names that differ only by case, and
-  no file over 5 MB.
+- The folder has no symbolic links, no file names that differ only by case, no
+  `;`, `[`, `]` or `\` in a file name, and no file over 5 MB.
 - Images are within their limits.
 - A `cmake` file exists, starts with `include_guard (GLOBAL)` and only defines
   functions, macros, options and cache variables named after the module. Its

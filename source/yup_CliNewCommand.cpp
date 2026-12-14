@@ -71,6 +71,37 @@ StringArray toStrings (const var& value)
     return strings;
 }
 
+/** The AGENTS.md of a new project, for a template that has none: how a program works on the project with the tool. */
+const char* const agentsText = R"(# AGENTS.md
+
+{project.name} is a YUP project managed with the `yup` command line tool.
+
+## Files
+
+- `yup.yaml` - the manifest: the values of the project and its dependencies. Edit it by hand, or with `yup add`, `yup remove` and `yup set`.
+- `yup.lock` - the framework and the modules, pinned. Written by `yup sync`, committed, never edited by hand.
+- `cmake/yup_bootstrap.cmake` - what CMake builds the lock with. Written by `yup sync`, committed, never edited by hand.
+- `.yup/` - the fetched sources. A cache, never committed.
+- `CMakeLists.txt` - the targets. `YUP_PROJECT_MODULES` lists the modules to link, and the values of the manifest are the variables `YUP_PROJECT_*`, `YUP_APP_*`, `YUP_PLUGIN_*` and `YUP_CUSTOM_*`.
+
+## Workflow
+
+- Run `yup sync` after changing `yup.yaml`: CMake does not configure with a lock that is older than the manifest.
+- `yup add <module>` and `yup remove <module>` change the dependencies. A module that is not of the framework comes with `--git <url>` and `--tag`, `--branch` or `--rev`, or with `--path <dir>`.
+- `yup update [<name>...]` moves what the lock pins to the newest the manifest allows. `yup update yup` moves the framework.
+- `yup get <key>` and `yup set <key> <value>` read and write a value, such as `project.version`.
+- `yup list`, `yup tree` and `yup graph` show what the project depends on.
+- Build with CMake, which needs git and not the tool: `cmake -B build`, then `cmake --build build`.
+
+## For programs
+
+- `yup metadata --json` tells the state of the project in one call.
+- Every command takes `--json` and prints one document on stdout: `{ "schema", "command", "ok", "data", "warnings", "error" }`.
+- Exit codes are stable and `error.code` names them. `yup help --json` lists every command, option and exit code.
+- No command prompts unless it runs on a terminal.
+- In CI, `yup sync --locked` fails instead of changing the lock.
+)";
+
 //==============================================================================
 /** What a template.yaml tells for the variant that was chosen: docs/design/cli.md describes the file. */
 struct Template
@@ -373,11 +404,16 @@ CliResult runNew (const CliContext& context)
             files.push_back ({ path, entry.getFile() });
     }
 
+    const auto writesAgents = std::none_of (files.begin(), files.end(), [] (const auto& file)
+    {
+        return file.first == "AGENTS.md";
+    });
+
     const auto data = makeCliObject ({ { "root", destination.getFullPathName() },
                                        { "name", name },
                                        { "template", templateSource },
                                        { "variant", chosen.value->variant },
-                                       { "files", static_cast<int> (files.size()) + 1 } });
+                                       { "files", static_cast<int> (files.size()) + (writesAgents ? 2 : 1) } });
 
     if (isDryRun)
         return CliResult::ok (data, "Would create " + name + " in " + destination.getFullPathName() + " from the template " + chosen.value->variant);
@@ -387,6 +423,9 @@ CliResult runNew (const CliContext& context)
 
     const auto manifest = YAML::parse (manifestText);
     auto wasWritten = destination.createDirectory().wasOk() && destination.getChildFile ("yup.yaml").replaceWithText (manifestText, false, false, "\n");
+
+    if (writesAgents)
+        wasWritten = wasWritten && destination.getChildFile ("AGENTS.md").replaceWithText (String::fromUTF8 (agentsText).replace ("{project.name}", name), false, false, "\n");
 
     for (const auto& [path, source] : files)
     {

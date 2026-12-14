@@ -341,7 +341,9 @@ transferred. It is the directory hash Go modules use (`h1:`), in hex:
 
 1. List the regular files of the module folder, recursively, as paths relative
    to it with `/` separators. Skip `.git`, `.DS_Store`, `Thumbs.db` and
-   `desktop.ini`. A symbolic link is an error.
+   `desktop.ini`. A symbolic link is an error, and so is a file or a folder with
+   `;`, `[`, `]` or `\` in its name: CMake keeps file names in lists, which those
+   characters split or join.
 2. Sort the paths by their bytes.
 3. For each path write one line: the SHA-256 of the file in lowercase hex, two
    spaces, the path, LF.

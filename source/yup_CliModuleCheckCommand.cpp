@@ -22,7 +22,7 @@
 #include "yup_CliCommand.h"
 #include "yup_CliHash.h"
 #include "yup_CliManifest.h"
-#include "yup_CliModuleDeclaration.h"
+#include "yup_CliModuleCheck.h"
 #include "yup_CliVersion.h"
 
 using namespace yup;
@@ -190,24 +190,18 @@ String checkFiles (const File& folder, StringArray& problems)
     return hash.getReference();
 }
 
+} // namespace
+
 //==============================================================================
 
-CliResult runModuleCheck (const CliContext& context)
+CliModuleReport checkCliModule (const File& folder)
 {
-    if (context.arguments.size() > 1)
-        return CliResult::fail (CliErrorCode::usage, "unexpected argument '" + context.arguments[1].text + "'", "run 'yup help module check'");
+    CliModuleReport report;
+    report.name = folder.getFileName();
 
-    const auto folder = context.arguments.size() == 1
-                          ? File::getCurrentWorkingDirectory().getChildFile (context.arguments[0].text)
-                          : File::getCurrentWorkingDirectory();
-
-    if (! folder.isDirectory())
-        return CliResult::fail (CliErrorCode::notFound, "'" + folder.getFullPathName() + "' is not a folder");
-
-    const auto name = folder.getFileName();
-    StringArray problems;
-
-    CliModuleDeclaration declaration;
+    const auto& name = report.name;
+    auto& problems = report.problems;
+    auto& declaration = report.declaration;
 
     if (const auto header = folder.getChildFile (name + ".h"); ! header.existsAsFile())
     {
@@ -222,8 +216,6 @@ CliResult runModuleCheck (const CliContext& context)
         declaration = parsed.getReference();
         checkDeclaration (declaration, name, problems);
     }
-
-    String frameworkRange;
 
     if (const auto manifestFile = folder.getChildFile ("yup.yaml"); ! manifestFile.existsAsFile())
     {
@@ -240,11 +232,33 @@ CliResult runModuleCheck (const CliContext& context)
     }
     else
     {
-        frameworkRange = parsed.getReference().framework.range;
-        checkManifest (parsed.getReference(), declaration, folder, name, problems);
+        report.manifest = parsed.getReference();
+        checkManifest (report.manifest, declaration, folder, name, problems);
     }
 
-    const auto treeHash = checkFiles (folder, problems);
+    report.treeHash = checkFiles (folder, problems);
+    return report;
+}
+
+//==============================================================================
+
+namespace
+{
+
+CliResult runModuleCheck (const CliContext& context)
+{
+    if (context.arguments.size() > 1)
+        return CliResult::fail (CliErrorCode::usage, "unexpected argument '" + context.arguments[1].text + "'", "run 'yup help module check'");
+
+    const auto folder = context.arguments.size() == 1
+                          ? File::getCurrentWorkingDirectory().getChildFile (context.arguments[0].text)
+                          : File::getCurrentWorkingDirectory();
+
+    if (! folder.isDirectory())
+        return CliResult::fail (CliErrorCode::notFound, "'" + folder.getFullPathName() + "' is not a folder");
+
+    const auto report = checkCliModule (folder);
+    const auto& [name, declaration, manifest, treeHash, problems] = report;
 
     if (! problems.isEmpty())
     {
@@ -260,7 +274,7 @@ CliResult runModuleCheck (const CliContext& context)
                                            { "vendor", declaration.get ("vendor") },
                                            { "version", version },
                                            { "license", declaration.get ("license") },
-                                           { "yup", frameworkRange },
+                                           { "yup", manifest.framework.range },
                                            { "dependencies", declaration.getDependencies() },
                                            { "treeHash", treeHash } }),
                           name + " " + version + " is ready to publish\ntree hash: " + treeHash);
