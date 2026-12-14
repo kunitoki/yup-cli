@@ -27,15 +27,18 @@ builds from that lock. A fresh clone builds with only CMake and git.
 
 ## Status
 
-Early. The formats are specified and the tool has its skeleton:
+Early. Projects work with a framework and modules that are folders or git
+repositories; the registry comes next:
 
 | Area | State |
 | --- | --- |
 | Formats: manifest, lock, registry, index, output | Specified, with schemas and checked examples |
 | `help`, `version`, global options, `--json`, exit codes | Implemented |
 | Versions and ranges, module declarations, hashes, manifest, lock, `module check` | Implemented |
-| Projects: `new`, `init`, `add`, `remove`, `sync`, ... | Next |
-| Registry, publishing, build wrappers, `mcp` | Later |
+| Git fetching, the package store and `cmake/yup_bootstrap.cmake` | Implemented |
+| Projects: `new`, `init`, `add`, `remove`, `set`, `update`, `sync`, `list`, `tree`, `graph`, `metadata`, `get` | Implemented |
+| Releases, install scripts, registry, publishing | Next |
+| Build wrappers, `mcp`, `schema` | Later |
 
 ## Design
 

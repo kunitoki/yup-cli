@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -446,7 +447,7 @@ class CliTests(CliTestCase):
         self.assertEqual(document["error"]["code"], "usage")
 
 
-class ProjectTests(CliTestCase):
+class ProjectTestCase(CliTestCase):
     """Projects with a framework and modules that are folders or local repositories: nothing uses the network."""
 
     PROJECT = "manifest: 1\n\nproject:\n  name: Demo\n  version: 0.3.0\n\nplugin:\n  code: Demo\n  formats: [clap, vst3]\n"
@@ -491,6 +492,21 @@ class ProjectTests(CliTestCase):
     def package(self, name):
         return next(package for package in self.lock()["packages"] if package["name"] == name)
 
+    def make_releases(self):
+        """A repository of the framework with the releases 9.0.0, 9.1.0 and 10.0.0, and their commits."""
+        repository = self.root / "releases"
+        commits = {}
+
+        for version in ("9.0.0", "9.1.0", "10.0.0"):
+            self.make_framework("releases", version)
+            commits[version] = self.commit(repository, version)
+            self.git(repository, "tag", "--annotate", "--message", version, f"v{version}")
+
+        self.git(repository, "tag", "nightly")
+        return repository, commits
+
+
+class ProjectTests(ProjectTestCase):
     # ==== sync
 
     def test_sync_locks_a_framework_and_a_module_that_are_folders(self):
@@ -630,19 +646,6 @@ class ProjectTests(CliTestCase):
         self.assertEqual(self.package("acme_testing")["dependencies"], ["acme_gain", "yup_core"])
 
     # ==== sync: the framework
-
-    def make_releases(self):
-        """A repository of the framework with the releases 9.0.0, 9.1.0 and 10.0.0, and their commits."""
-        repository = self.root / "releases"
-        commits = {}
-
-        for version in ("9.0.0", "9.1.0", "10.0.0"):
-            self.make_framework("releases", version)
-            commits[version] = self.commit(repository, version)
-            self.git(repository, "tag", "--annotate", "--message", version, f"v{version}")
-
-        self.git(repository, "tag", "nightly")
-        return repository, commits
 
     def test_sync_pins_the_newest_release_of_the_framework_in_a_range(self):
         repository, commits = self.make_releases()
@@ -837,10 +840,77 @@ class ProjectTests(CliTestCase):
         self.assertTrue(tree["dependencies"][0]["isFramework"])
         self.assertEqual(tree["dependencies"][1]["dependencies"][0]["dependencies"][0]["name"], "yup_core")
 
-    def test_list_and_tree_need_a_lock(self):
+    def test_graph_prints_the_modules_and_what_they_depend_on_for_graphviz(self):
+        self.make_locked_project()
+        self.make_package("acme_testing", name="acme_testing", dependencies="")
+        self.write_manifest("  yup_gui:\n  acme_gain: { path: ../acme_gain }\n  acme_core: { path: ../acme_core }\n", extra="\ngroups:\n  test:\n    acme_testing: { path: ../acme_testing }\n    acme_core: { path: ../acme_core }\n")
+        self.sync()
+
+        dot = (
+            'digraph "Demo" {\n'
+            "  rankdir=LR;\n"
+            '  node [shape=box, style=rounded, fontname="Helvetica"];\n'
+            '  edge [fontname="Helvetica", fontsize=10];\n'
+            "\n"
+            '  "Demo" [label="Demo\\n0.3.0", style="rounded,bold"];\n'
+            '  "acme_gain" [label="acme_gain\\n1.2.3"];\n'
+            '  "acme_core" [label="acme_core\\n0.9.0"];\n'
+            '  "acme_testing" [label="acme_testing\\n1.2.3"];\n'
+            "\n"
+            "  subgraph cluster_yup {\n"
+            '    label="YUP 9.1.0";\n'
+            '    fontname="Helvetica";\n'
+            "    style=dashed;\n"
+            '    "yup_gui";\n'
+            '    "yup_core";\n'
+            '    "zlib";\n'
+            "  }\n"
+            "\n"
+            '  "Demo" -> "yup_gui";\n'
+            '  "Demo" -> "acme_gain";\n'
+            '  "Demo" -> "acme_core";\n'
+            '  "Demo" -> "acme_testing" [style=dashed, label="test"];\n'
+            '  "yup_gui" -> "yup_core";\n'
+            '  "acme_gain" -> "acme_core";\n'
+            '  "acme_gain" -> "yup_core";\n'
+            '  "acme_core" -> "yup_core";\n'
+            '  "yup_core" -> "zlib";\n'
+            "}\n"
+        )
+
+        self.assertEqual(self.run_tool("-C", "project", "graph").stdout, dot)
+
+        graph = self.run_json("-C", "project", "graph")
+        self.assertEqual(graph["warnings"], [])
+        self.assertEqual(graph["data"]["dot"], dot)
+        self.assertEqual([(node["name"], node["kind"]) for node in graph["data"]["nodes"]],
+                         [("Demo", "project"), ("yup_gui", "framework"), ("acme_gain", "package"), ("acme_core", "package"), ("acme_testing", "package"), ("yup_core", "framework"), ("zlib", "framework")])
+        self.assertIn({"from": "Demo", "to": "acme_testing", "group": "test"}, graph["data"]["edges"])
+        self.assertIn({"from": "yup_core", "to": "zlib"}, graph["data"]["edges"])
+        self.assertEqual(len(graph["data"]["edges"]), 9)
+
+        if shutil.which("dot"):
+            self.assertEqual(subprocess.run(["dot", "-Tsvg", "-o", os.devnull], input=dot, text=True, capture_output=True).stderr, "")
+
+    def test_graph_writes_a_file_and_stops_at_a_framework_that_is_not_fetched(self):
+        self.make_locked_project()
+
+        result = self.run_tool("-C", "project", "graph", "--output", "docs/modules.dot")
+        self.assertEqual(result.stdout, f"Wrote the graph of 5 modules to {self.project / 'docs/modules.dot'}\n")
+        self.assertEqual((self.project / "docs/modules.dot").read_text(), self.run_tool("-C", "project", "graph").stdout)
+
+        shutil.rmtree(self.framework)
+        graph = self.run_json("-C", "project", "graph")
+        self.assertEqual([warning["code"] for warning in graph["warnings"]], ["framework_missing"])
+        self.assertEqual([node["name"] for node in graph["data"]["nodes"] if node["kind"] == "framework"], ["yup_gui", "yup_core"])
+
+        self.assertEqual(self.run_json("-C", "project", "graph", "--output", exit_code=2)["error"]["code"], "usage")
+        self.assertEqual(self.run_json("-C", "project", "graph", "extra", exit_code=2)["error"]["code"], "usage")
+
+    def test_list_tree_and_graph_need_a_lock(self):
         self.write_manifest()
 
-        for command in ("list", "tree"):
+        for command in ("list", "tree", "graph"):
             document = self.run_json("-C", "project", command, exit_code=3)
             self.assertIn("yup sync", document["error"]["hint"])
 
@@ -1159,6 +1229,225 @@ class ProjectTests(CliTestCase):
     def test_update_refuses_what_is_not_a_dependency(self):
         self.write_manifest()
         self.assertEqual(self.run_json("-C", "project", "update", "acme_gain", exit_code=10)["error"]["code"], "not_found")
+
+
+class NewTests(ProjectTestCase):
+    """Projects created from a template that is a folder or a local repository."""
+
+    TEMPLATE = """template: 1
+
+variants:
+  app-plugin:
+    summary: An application and a plugin
+    default: true
+  app:
+    summary: An application
+    exclude: [source/plugin, "notes/*.txt"]
+    remove: [plugin]
+
+exclude: [.github/workflows/template.yml]
+
+replace:
+  - from: YupTemplate
+    to: "{project.name}"
+  - from: Template Company
+    to: "{project.company}"
+  - from: TemplateUnknown
+    to: "{custom.missing}"
+"""
+
+    MANIFEST = """manifest: 1
+
+# What the project is
+project:
+  name: YupTemplate
+  version: 3.4.5
+  company: Template Company
+
+app:
+  name: The Application
+
+plugin:
+  code: Tmpl
+
+yup:
+  path: ../framework
+
+dependencies:
+  yup_gui:
+"""
+
+    def make_template(self, folder="template", manifest=MANIFEST):
+        self.write(f"{folder}/template.yaml", self.TEMPLATE)
+        self.write(f"{folder}/yup.yaml", manifest)
+        self.write(f"{folder}/yup.lock", "{}\n")
+        self.write(f"{folder}/CMakeLists.txt", "project (YupTemplate) # by Template Company, TemplateUnknown\n")
+        self.write(f"{folder}/source/app/main.cpp", "// YupTemplate\n")
+        self.write(f"{folder}/source/plugin/plugin.cpp", "// YupTemplate\n")
+        self.write(f"{folder}/notes/readme.txt", "notes\n")
+        self.write(f"{folder}/build/junk.txt", "junk\n")
+        self.write(f"{folder}/.github/workflows/template.yml", "name: template\n")
+        self.write(f"{folder}/.github/workflows/build.yml", "name: YupTemplate\n")
+        self.write(f"{folder}/scripts/build.sh", "#!/bin/sh\necho YupTemplate\n")
+        (self.root / folder / "scripts/build.sh").chmod(0o755)
+        (self.root / folder / "assets").mkdir()
+        (self.root / folder / "assets/logo.bin").write_bytes(b"YupTemplate\x00\xff\xfe")
+        return self.root / folder
+
+    def new(self, *args, exit_code=0, env=None):
+        result = self.run_tool("new", "--json", *args, env=env)
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def files(self, folder):
+        return sorted(file.relative_to(folder).as_posix() for file in folder.rglob("*") if file.is_file() and ".git/" not in file.as_posix() and ".yup/" not in file.as_posix())
+
+    def test_new_creates_a_project_from_a_template_that_is_a_folder(self):
+        self.make_template()
+
+        document = self.new("Demo", "--template", "template", "--company", "My Company", "--bundle-id", "com.mycompany.demo", "--description", "A demo: with a colon")
+        self.assertEqual(document["command"], "new")
+        self.assertEqual(document["data"], {"root": str(self.root / "Demo"), "name": "Demo", "template": str(self.root / "template"), "variant": "app-plugin", "files": 8})
+
+        demo = self.root / "Demo"
+        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake", "notes/readme.txt",
+                                            "scripts/build.sh", "source/app/main.cpp", "source/plugin/plugin.cpp", "yup.lock", "yup.yaml"])
+
+        manifest = (demo / "yup.yaml").read_text(encoding="utf-8")
+        self.assertIn('# What the project is\nproject:\n  name: Demo\n  version: 0.1.0\n  company: "My Company"\n', manifest)
+        self.assertIn("bundleId: com.mycompany.demo\n", manifest)
+        self.assertIn('description: "A demo: with a colon"\n', manifest)
+
+        lock = json.loads((demo / "yup.lock").read_text(encoding="utf-8"))
+        self.assertEqual([error.message for error in LOCK_SCHEMA.iter_errors(lock)], [])
+        self.assertEqual((lock["project"]["name"], lock["project"]["version"], lock["yup"]["version"]), ("Demo", "0.1.0", "9.1.0"))
+        self.assertTrue((demo / ".git").is_dir())
+
+    def test_new_replaces_the_names_of_the_template_in_text_and_nowhere_else(self):
+        self.make_template()
+        self.new("Demo", "--template", "template")
+
+        demo = self.root / "Demo"
+        self.assertEqual((demo / "CMakeLists.txt").read_text(), "project (Demo) # by Template Company, TemplateUnknown\n")
+        self.assertEqual((demo / "source/app/main.cpp").read_text(), "// Demo\n")
+        self.assertEqual((demo / ".github/workflows/build.yml").read_text(), "name: Demo\n")
+        self.assertEqual((demo / "assets/logo.bin").read_bytes(), b"YupTemplate\x00\xff\xfe")
+        self.assertEqual((demo / "scripts/build.sh").read_text(), "#!/bin/sh\necho Demo\n")
+
+        if os.name != "nt":
+            self.assertTrue(os.access(demo / "scripts/build.sh", os.X_OK))
+
+    def test_new_takes_a_variant_without_what_it_leaves_out(self):
+        self.make_template()
+        self.write("template/yup.yaml", self.MANIFEST.replace("path: ../framework", f"path: {self.framework.as_posix()}"))
+
+        document = self.new("Demo", "--template", "template", "--variant", "app", "--dir", "somewhere/else")
+        self.assertEqual((document["data"]["variant"], document["data"]["root"]), ("app", str(self.root / "somewhere/else")))
+
+        demo = self.root / "somewhere/else"
+        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
+                                            "scripts/build.sh", "source/app/main.cpp", "yup.lock", "yup.yaml"])
+        self.assertNotIn("plugin", (demo / "yup.yaml").read_text())
+        self.assertNotIn("plugin", json.loads((demo / "yup.lock").read_text()))
+
+    def test_new_without_git_nor_sync_only_copies(self):
+        self.make_template()
+        self.new("Demo", "--template", "template", "--no-git", "--no-sync")
+
+        demo = self.root / "Demo"
+        self.assertFalse((demo / ".git").exists())
+        self.assertFalse((demo / "yup.lock").exists())
+        self.assertFalse((demo / ".yup").exists())
+        self.assertIn("name: Demo\n", (demo / "yup.yaml").read_text())
+
+    def test_new_pins_the_framework_it_is_given(self):
+        repository, commits = self.make_releases()
+        self.make_template()
+
+        self.new("Ranged", "--template", "template", "--yup", "^9.0", env={"YUP_REPOSITORY": str(repository)})
+        self.assertIn('yup:\n  version: "^9.0"\n\n', (self.root / "Ranged/yup.yaml").read_text())
+        self.assertEqual(json.loads((self.root / "Ranged/yup.lock").read_text())["yup"]["commit"], commits["9.1.0"])
+
+        self.make_framework("other", "9.4.0")
+        self.new("Local", "--template", "template", "--yup", "other", "--dir", "nested/local")
+        self.assertIn('yup:\n  path: "../../other"\n\n', (self.root / "nested/local/yup.yaml").read_text())
+        self.assertEqual(json.loads((self.root / "nested/local/yup.lock").read_text())["yup"]["version"], "9.4.0")
+
+    def test_new_fetches_the_template_made_for_the_framework(self):
+        templates = self.make_template("templates")
+        self.commit(templates, "default")
+        self.git(templates, "checkout", "--quiet", "-b", "yup-9")
+        self.write("templates/only-for-9.txt", "9\n")
+        self.commit(templates, "for 9")
+        self.git(templates, "checkout", "--quiet", "main")
+        self.git(templates, "tag", "first")
+        environment = {"YUP_TEMPLATE_REPOSITORY": templates.as_uri()}
+
+        # The branch of the major version of the framework, when it is known
+        document = self.new("Nine", "--template", "app", "--yup", "framework", env=environment)
+        self.assertEqual((document["data"]["template"], document["data"]["variant"]), (templates.as_uri(), "app"))
+        self.assertTrue((self.root / "Nine/only-for-9.txt").exists())
+        self.assertFalse((self.root / "Nine/source/plugin").exists())
+
+        # The default branch otherwise
+        self.new("Default", env=environment)
+        self.assertFalse((self.root / "Default/only-for-9.txt").exists())
+        self.assertTrue((self.root / "Default/source/plugin/plugin.cpp").exists())
+
+        # A repository and a reference that are given
+        self.new("Given", "--template", templates.as_uri() + "#yup-9", "--variant", "app")
+        self.assertTrue((self.root / "Given/only-for-9.txt").exists())
+        self.new("Tagged", "--template", templates.as_uri() + "#first")
+        self.assertFalse((self.root / "Tagged/only-for-9.txt").exists())
+
+        document = self.new("Missing", "--template", templates.as_uri() + "#nowhere", exit_code=10)
+        self.assertEqual(document["error"]["code"], "not_found")
+        self.assertEqual(self.new("Offline", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
+
+    def test_new_dry_run_tells_without_writing(self):
+        self.make_template()
+
+        document = self.new("Demo", "--template", "template", "--dry-run")
+        self.assertEqual((document["data"]["variant"], document["data"]["files"]), ("app-plugin", 8))
+        self.assertFalse((self.root / "Demo").exists())
+
+    def test_new_leaves_nothing_when_the_project_cannot_be_locked(self):
+        self.make_template(manifest=self.MANIFEST + "  yup_missing:\n")
+
+        document = self.new("Demo", "--template", "template", exit_code=4)
+        self.assertEqual(document["error"]["code"], "resolution_failed")
+        self.assertFalse((self.root / "Demo").exists())
+
+    def test_new_refuses_a_template_that_is_not_one(self):
+        self.make_template()
+        self.assertEqual(self.new("Demo", "--template", "template", "--variant", "console", exit_code=10)["error"]["hint"], "it has app-plugin, app")
+
+        (self.root / "template/template.yaml").unlink()
+        self.assertEqual(self.new("Demo", "--template", "template", exit_code=10)["error"]["code"], "not_found")
+
+        self.write("template/template.yaml", "template: 2\nvariants:\n  app:\n    summary: An application\n")
+        self.assertEqual(self.new("Demo", "--template", "template", exit_code=3)["error"]["code"], "manifest_invalid")
+
+        self.write("template/template.yaml", "template: 1\nvariants:\n  app:\n    summary: An application\n    root: ../framework\n")
+        self.assertEqual(self.new("Demo", "--template", "template", exit_code=3)["error"]["code"], "manifest_invalid")
+
+        self.write("template/template.yaml", self.TEMPLATE)
+        self.write("template/yup.yaml", self.MANIFEST.replace("version: 3.4.5", "version: 3.4.5\n  unknown: 1"))
+        self.assertIn("unknown", " ".join(self.new("Demo", "--template", "template", exit_code=3)["error"]["details"]["problems"]))
+        self.assertFalse((self.root / "Demo").exists())
+
+    def test_new_refuses_what_makes_no_sense(self):
+        self.make_template()
+        self.write("taken/file.txt", "here\n")
+
+        for arguments in ([], ["One", "Two"], ["taken", "--template", "template"], ["Demo", "--template"], ["Demo", "--template", "template", "--yup", "not a range"],
+                          ["Demo", "--template", "app", "--variant", "plugin"]):
+            self.assertEqual(self.new(*arguments, exit_code=2)["error"]["code"], "usage", arguments)
+
+        self.assertEqual(self.files(self.root / "taken"), ["file.txt"])
+        self.assertFalse((self.root / "Demo").exists())
 
 
 if __name__ == "__main__":

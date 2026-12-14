@@ -20,6 +20,7 @@
 */
 
 #include "yup_CliCommand.h"
+#include "yup_CliModuleDeclaration.h"
 #include "yup_CliProject.h"
 
 #include <yup_yaml/yup_yaml.h>
@@ -247,6 +248,148 @@ CliResult runTree (const CliContext& context)
 }
 
 //==============================================================================
+/** A name between the quotes of the DOT language. */
+String quoteDot (const String& text)
+{
+    return "\"" + text.replace ("\\", "\\\\").replace ("\"", "\\\"") + "\"";
+}
+
+/** The label of a node that has a version: the name, and the version on the line below. */
+String labelDot (const String& name, const String& version)
+{
+    return " [label=" + quoteDot (name).dropLastCharacters (1) + "\\n" + quoteDot (version).substring (1);
+}
+
+/** What a module of the framework depends on, when the checkout of the framework is there and has the module. */
+StringArray readFrameworkDependencies (const File& framework, const String& name)
+{
+    for (const auto* group : { "modules", "thirdparty" })
+    {
+        const auto header = framework.getChildFile (group).getChildFile (name).getChildFile (name + ".h");
+
+        if (const auto declaration = CliModuleDeclaration::parse (header.loadFileAsString()); header.existsAsFile() && declaration.wasOk())
+            return declaration.getReference().getDependencies();
+    }
+
+    return {};
+}
+
+CliResult runGraph (const CliContext& context)
+{
+    auto arguments = context.arguments;
+    const auto writesFile = arguments.containsOption ("--output");
+    const auto output = writesFile ? arguments.removeValueForOption ("--output").value_or (String()) : String();
+
+    if (writesFile && output.isEmpty())
+        return CliResult::fail (CliErrorCode::usage, "--output takes a file");
+
+    if (const auto error = refuseArguments ({ context.options, arguments }, "graph"))
+        return CliResult::fail (*error);
+
+    const auto root = findCliProjectRoot();
+    if (root.failed())
+        return CliResult::fail (*root.error);
+
+    const auto lock = readCliProjectLock (*root.value);
+    if (lock.failed())
+        return CliResult::fail (*lock.error);
+
+    const auto& framework = lock.value->framework;
+    const auto frameworkFolder = root.value->getChildFile (framework.source == "path" ? framework.path : String (".yup/yup"));
+    const auto projectName = lock.value->project["name"].toString();
+    const auto projectVersion = lock.value->project["version"].toString();
+
+    Array<var> nodes, edges;
+    String packageLines, frameworkLines, edgeLines;
+    StringArray modules;
+
+    const auto addNode = [&nodes] (const String& name, const String& version, const char* kind)
+    {
+        nodes.add (makeCliObject ({ { "name", name }, { "version", version }, { "kind", kind } }));
+    };
+
+    const auto addEdge = [&] (const String& from, const String& to, const String& group)
+    {
+        DynamicObject::Ptr edge = new DynamicObject();
+        setTexts (*edge, { { "from", from }, { "to", to }, { "group", group } });
+        edges.add (var (edge.get()));
+
+        edgeLines << "  " << quoteDot (from) << " -> " << quoteDot (to)
+                  << (group.isNotEmpty() ? " [style=dashed, label=" + quoteDot (group) + "]" : String()) << ";\n";
+
+        modules.addIfNotAlreadyThere (to);
+    };
+
+    addNode (projectName, projectVersion, "project");
+
+    for (const auto& name : lock.value->dependencies)
+        addEdge (projectName, name, {});
+
+    for (const auto& group : lock.value->groups)
+        for (const auto& name : group.dependencies)
+            if (! lock.value->dependencies.contains (name))
+                addEdge (projectName, name, group.name);
+
+    // The list grows while it is walked: every module is told once, with what it depends on
+    for (int i = 0; i < modules.size(); ++i)
+    {
+        const auto name = modules[i];
+        const auto* package = findPackage (*lock.value, name);
+
+        if (package != nullptr)
+            packageLines << "  " << quoteDot (name) << labelDot (name, package->version) << "];\n";
+        else
+            frameworkLines << "    " << quoteDot (name) << ";\n";
+
+        addNode (name, package != nullptr ? package->version : framework.version, package != nullptr ? "package" : "framework");
+
+        for (const auto& dependency : package != nullptr ? package->dependencies : readFrameworkDependencies (frameworkFolder, name))
+            addEdge (name, dependency, {});
+    }
+
+    String dot;
+    dot << "digraph " << quoteDot (projectName) << " {\n"
+        << "  rankdir=LR;\n"
+        << "  node [shape=box, style=rounded, fontname=\"Helvetica\"];\n"
+        << "  edge [fontname=\"Helvetica\", fontsize=10];\n\n"
+        << "  " << quoteDot (projectName) << labelDot (projectName, projectVersion) << ", style=\"rounded,bold\"];\n"
+        << packageLines;
+
+    if (frameworkLines.isNotEmpty())
+        dot << "\n  subgraph cluster_yup {\n    label=" << quoteDot ("YUP " + framework.version) << ";\n    fontname=\"Helvetica\";\n    style=dashed;\n"
+            << frameworkLines << "  }\n";
+
+    dot << (edgeLines.isNotEmpty() ? "\n" : "") << edgeLines << "}";
+
+    DynamicObject::Ptr data = new DynamicObject();
+    data->setProperty ("name", projectName);
+    data->setProperty ("version", projectVersion);
+    data->setProperty ("nodes", nodes);
+    data->setProperty ("edges", edges);
+    data->setProperty ("dot", dot + "\n");
+
+    auto text = dot;
+
+    if (writesFile)
+    {
+        const auto file = File::getCurrentWorkingDirectory().getChildFile (output);
+
+        if (! file.getParentDirectory().createDirectory().wasOk() || ! file.replaceWithText (dot + "\n", false, false, "\n"))
+            return CliResult::fail (CliErrorCode::internal, "can't write " + file.getFullPathName());
+
+        data->setProperty ("output", file.getFullPathName());
+        text = "Wrote the graph of " + String (modules.size()) + (modules.size() == 1 ? " module to " : " modules to ") + file.getFullPathName();
+    }
+
+    auto result = CliResult::ok (var (data.get()), text);
+
+    if (frameworkLines.isNotEmpty() && ! frameworkFolder.isDirectory())
+        result.warn ("framework_missing", "the framework is not fetched, so the graph stops at its modules: run yup sync to see what they depend on");
+
+    return result;
+}
+
+//==============================================================================
 
 CliResult runMetadata (const CliContext& context)
 {
@@ -356,6 +499,11 @@ CliCommand makeCliListCommand()
 CliCommand makeCliTreeCommand()
 {
     return { "tree", "", "Shows what the project depends on, and what those depend on", {}, runTree };
+}
+
+CliCommand makeCliGraphCommand()
+{
+    return { "graph", "", "Prints the modules of the project and what they depend on as a Graphviz graph", { { "--output", "<file>", "Write the graph to a file instead of printing it" } }, runGraph };
 }
 
 CliCommand makeCliMetadataCommand()

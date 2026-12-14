@@ -41,6 +41,8 @@ The project is found by walking up from the working folder to the first
 | --- | --- |
 | `YUP_HOME` | Caches and configuration. Defaults to `~/.yup`. |
 | `YUP_REGISTRY` | Base URL of the default registry index. |
+| `YUP_REPOSITORY` | The git repository the releases of the framework come from, instead of `https://github.com/kunitoki/yup.git`. |
+| `YUP_TEMPLATE_REPOSITORY` | The git repository `yup new` takes its templates from, instead of `https://github.com/kunitoki/yup-template.git`. |
 | `YUP_OFFLINE` | `1` is `--offline`. |
 | `YUP_NO_INPUT`, `CI` | Set is `--no-input`. |
 | `NO_COLOR` | Set is `--color never`. |
@@ -136,20 +138,34 @@ The `data` of each command is documented with the command and printed by
 | `yup update [<name>...]` | Moves locked versions to the newest the manifest allows. `yup update yup` moves the framework. |
 | `yup sync` | Makes the lock, `.yup/` and the bootstrap match the manifest. |
 | `yup list` | Lists the framework and every package with its version and source. |
-| `yup tree` | Shows the dependency graph. |
+| `yup tree` | Shows the dependency graph as a tree. |
+| `yup graph` | Prints the dependency graph in the DOT language of Graphviz. |
 | `yup why <module>` | Shows what requires a module, and with which ranges. |
 | `yup outdated` | Lists newer versions, allowed by the manifest or not. |
 | `yup vendor` | Copies the locked packages into the project, so that it builds offline. |
 
 Options:
 
-- `new`: `--template <name\|url\|path>` (`app-plugin` by default), `--yup <range\|path>`,
+- `new`: `--template <name\|url\|path>`, `--variant <name>`, `--yup <range\|path>`,
   `--dir <dir>`, `--company`, `--bundle-id`, `--description`, `--no-git`, `--no-sync`.
+  A project that can't be locked is not created.
 - `add`: `--git <url>` with `--rev`, `--tag` or `--branch`, and `--subdir`; `--path <dir>`;
   `--registry <name>`; `--group <name>`.
 - `remove`: `--group <name>`.
 - `sync`: `--locked` fails with `lock_stale` instead of changing the lock, for CI;
-  `--verify` hashes every fetched package again.
+  `--verify` hashes every fetched package again. With `--dry-run` the lock and the
+  bootstrap stay as they are, but what is missing is still fetched into `.yup`,
+  which is a cache.
+- `graph`: `--output <file>` writes the graph to a file instead of printing it.
+
+`yup graph` has the project, its packages with their versions, and the modules
+of the framework in one cluster, down to the third-party modules they need.
+Dependencies of a group are dashed and labelled with the group. With `--json`
+the same graph comes as `nodes` and `edges`, next to the `dot` text.
+
+```sh
+yup graph | dot -Tsvg -o modules.svg
+```
 - `new`, `init`, `add`, `remove`, `update`, `sync`, `vendor`: `--dry-run`.
 
 ### Metadata
@@ -261,7 +277,11 @@ write the values given on the command line into its `yup.yaml`, replace the
 strings, then `yup sync`.
 
 - `--template <name>` takes the variant from `https://github.com/kunitoki/yup-template.git`,
-  at the branch `yup-<major>` of the framework being pinned, or the default branch
-  when there is none.
+  at the branch `yup-<major>` when `--yup` tells the framework to pin, or at the
+  default branch when it does not or when there is no such branch.
 - `--template <url>[#<ref>]` and `--template <path>` take it from any repository
-  or folder, with `:<variant>` appended to choose one.
+  or folder, at a branch or a tag, with `--variant <name>` to choose one.
+- Without `--variant`, the variant is the one marked `default`, or the first.
+- The project starts at version `0.1.0`. `yup.lock`, `.git`, `.yup`, `build` and
+  `template.yaml` are never copied, and only UTF-8 text files have their strings
+  replaced.

@@ -26,6 +26,7 @@ using namespace yup;
 const std::vector<CliCommand>& getCliCommands()
 {
     static const std::vector<CliCommand> commands {
+        makeCliNewCommand(),
         makeCliInitCommand(),
         makeCliAddCommand(),
         makeCliRemoveCommand(),
@@ -33,6 +34,7 @@ const std::vector<CliCommand>& getCliCommands()
         makeCliSyncCommand(),
         makeCliListCommand(),
         makeCliTreeCommand(),
+        makeCliGraphCommand(),
         makeCliMetadataCommand(),
         makeCliGetCommand(),
         makeCliSetCommand(),
