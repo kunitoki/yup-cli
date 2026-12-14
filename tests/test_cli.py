@@ -877,6 +877,289 @@ class ProjectTests(CliTestCase):
         self.assertEqual(self.run_json("-C", "project", "get", "project", exit_code=2)["error"]["code"], "usage")
         self.assertEqual(self.run_json("-C", "project", "get", exit_code=2)["error"]["code"], "usage")
 
+    # ==== init
+
+    def test_init_writes_a_manifest_and_locks_it(self):
+        folder = self.root / "my-synth"
+        folder.mkdir()
+
+        result = self.run_tool("-C", "my-synth", "init", "--yup", "../framework")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Created yup.yaml for mysynth, with YUP 9.1.0", result.stdout)
+        self.assertIn("yup_bootstrap_dependencies()", result.stdout)
+
+        self.assertEqual(
+            (folder / "yup.yaml").read_text(),
+            'manifest: 1\n\nproject:\n  name: mysynth\n  version: 0.1.0\n\nyup:\n  path: "../framework"\n\ndependencies:\n',
+        )
+        self.assertEqual(json.loads((folder / "yup.lock").read_text())["yup"], {"source": "path", "version": "9.1.0", "path": "../framework"})
+        self.assertTrue((folder / "cmake/yup_bootstrap.cmake").exists())
+
+    def test_init_takes_the_name_and_the_releases_it_is_given(self):
+        repository, commits = self.make_releases()
+        environment = {"YUP_REPOSITORY": str(repository)}
+
+        for folder, args, name, version, locked in (
+            ("newest", [], "newest", '"^10.0.0"', "10.0.0"),
+            ("ranged", ["--name", "Demo", "--yup", "^9.0"], "Demo", '"^9.0"', "9.1.0"),
+            ("123", ["--yup=~9.0.0"], "Project123", '"~9.0.0"', "9.0.0"),
+        ):
+            (self.root / folder).mkdir()
+            result = self.run_tool("-C", folder, "init", "--json", *args, env=environment)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(json.loads(result.stdout)["data"]["framework"], locked)
+
+            manifest = (self.root / folder / "yup.yaml").read_text()
+            self.assertIn(f"  name: {name}\n", manifest)
+            self.assertIn(f"  version: {version}\n", manifest)
+            self.assertEqual(json.loads((self.root / folder / "yup.lock").read_text())["yup"]["commit"], commits[locked])
+
+    def test_init_leaves_nothing_when_it_fails(self):
+        repository, _ = self.make_releases()
+        folder = self.root / "empty"
+        folder.mkdir()
+
+        for args, exit_code, environment in (
+            (["--yup", "^11"], 4, {"YUP_REPOSITORY": str(repository)}),
+            (["--yup", "nonsense"], 2, {}),
+            (["--yup"], 2, {}),
+            (["--offline"], 5, {}),
+            ([], 5, {"YUP_REPOSITORY": str(self.root / "nowhere")}),
+            (["extra"], 2, {}),
+        ):
+            result = self.run_tool("-C", "empty", "init", "--json", *args, env=environment)
+            self.assertEqual(result.returncode, exit_code, f"{args}: {result.stdout}")
+            self.assertEqual(list(folder.iterdir()), [], args)
+
+        dry = self.run_json("-C", "empty", "init", "--yup", "../framework", "--dry-run")
+        self.assertIn('path: "../framework"', dry["data"]["manifest"])
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_init_refuses_a_folder_that_is_a_project(self):
+        self.write_manifest()
+        document = self.run_json("-C", "project", "init", "--yup", "../framework", exit_code=2)
+        self.assertIn("already", document["error"]["message"])
+
+    # ==== add and remove
+
+    def manifest(self):
+        return (self.project / "yup.yaml").read_text()
+
+    def add(self, *args, exit_code=0, folder="project"):
+        return self.run_json("-C", folder, "add", *args, exit_code=exit_code)
+
+    def test_add_writes_a_module_of_the_framework_as_its_name(self):
+        self.write_manifest("")
+
+        document = self.add("yup_gui", "yup_core")
+        self.assertEqual(
+            document["data"]["added"],
+            [{"name": "yup_gui", "version": "9.1.0", "isFramework": True}, {"name": "yup_core", "version": "9.1.0", "isFramework": True}],
+        )
+        self.assertTrue(self.manifest().endswith("dependencies:\n  yup_gui:\n  yup_core:\n"))
+        self.assertEqual(self.lock()["dependencies"], ["yup_gui", "yup_core"])
+        self.assertIn("Added yup_gui (YUP 9.1.0)", self.run_tool("-C", "project", "add", "yup_gui").stdout)
+
+    def test_add_takes_a_module_from_a_folder(self):
+        self.make_package("acme_gain")
+        self.write_manifest()
+        self.write("project/source/main.cpp", "int main() {}\n")
+
+        document = self.add("acme_gain", "--path", "../../acme_gain", folder="project/source")
+        self.assertEqual(document["data"]["added"], [{"name": "acme_gain", "version": "1.2.3", "isFramework": False}])
+        self.assertTrue(self.manifest().endswith('  yup_gui:\n  acme_gain: { path: "../acme_gain" }\n'))
+        self.assertEqual(self.package("acme_gain")["path"], "../acme_gain")
+
+    def test_add_takes_a_module_from_a_repository(self):
+        repository = self.root / "modules"
+        self.make_package("modules/acme_gain")
+        commit = self.commit(repository)
+        self.git(repository, "tag", "v1.2.3")
+        self.write_manifest()
+
+        document = self.add("acme_gain", "--git", str(repository), "--tag", "v1.2.3", "--subdir", "acme_gain")
+        self.assertEqual(document["data"]["fetched"], ["acme_gain"])
+        self.assertTrue(self.manifest().endswith(f'  acme_gain: {{ git: "{repository}", tag: v1.2.3, subdir: acme_gain }}\n'))
+        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]), (commit, "refs/tags/v1.2.3"))
+
+    def test_add_keeps_the_comments_and_the_layout_of_the_manifest(self):
+        self.make_package("acme_gain")
+        manifest = (
+            "# The demo\nmanifest: 1\n\nproject:\n    name: Demo      # as the product\n    version: 0.3.0\n\n"
+            "yup:\n    path: ../framework\n\ndependencies:\n    # The interface\n    yup_gui:\n\n# The end\n"
+        )
+        self.write("project/yup.yaml", manifest)
+
+        self.add("acme_gain", "--path", "../acme_gain")
+        self.assertEqual(self.manifest(), manifest.replace("    yup_gui:\n", '    yup_gui:\n    acme_gain: { path: "../acme_gain" }\n'))
+
+    def test_add_replaces_a_dependency_that_is_there(self):
+        self.make_package("acme_gain")
+        self.make_package("other/acme_gain", version="2.0.0")
+        self.write_manifest("  acme_gain: { path: ../acme_gain }\n  yup_gui:\n")
+
+        self.add("acme_gain", "--path", "../other/acme_gain")
+        self.assertTrue(self.manifest().endswith('  acme_gain: { path: "../other/acme_gain" }\n  yup_gui:\n'))
+        self.assertEqual(self.package("acme_gain")["version"], "2.0.0")
+
+    def test_add_to_a_group(self):
+        self.make_package("acme_testing", name="acme_testing")
+        self.write_manifest()
+
+        self.add("acme_testing", "--path", "../acme_testing", "--group", "test")
+        self.assertTrue(self.manifest().endswith('  yup_gui:\n\ngroups:\n  test:\n    acme_testing: { path: "../acme_testing" }\n'))
+        self.assertEqual(self.lock()["groups"], {"test": ["acme_testing"]})
+
+        self.run_json("-C", "project", "remove", "acme_testing", "--group", "test")
+        self.assertEqual(self.lock()["groups"], {"test": []})
+
+    def test_add_changes_nothing_when_the_project_cannot_be_locked(self):
+        self.write_manifest()
+        self.sync()
+        manifest, lock = self.manifest(), (self.project / "yup.lock").read_bytes()
+
+        for args, exit_code in ((["acme_gain@^1.0"], 4), (["acme_gain", "--path", "../nowhere/acme_gain"], 10), (["yup_gui@^9.0"], 3), (["acme-gain"], 3)):
+            self.add(*args, exit_code=exit_code)
+            self.assertEqual((self.manifest(), (self.project / "yup.lock").read_bytes()), (manifest, lock), args)
+
+        dry = self.add("yup_core", "--dry-run")
+        self.assertIn("  yup_core:\n", dry["data"]["manifest"])
+        self.assertEqual(self.manifest(), manifest)
+
+    def test_add_tells_when_a_module_brings_cmake_code(self):
+        self.make_package("acme_gain")
+        self.write("acme_gain/yup.yaml", MODULE_MANIFEST.replace("platforms: [mac, windows, linux]", "platforms: [mac]\n  cmake: cmake/acme_gain.cmake\n  example: example"))
+        self.write_manifest()
+
+        document = self.add("acme_gain", "--path", "../acme_gain")
+        self.assertEqual([warning["code"] for warning in document["warnings"]], ["cmake_support"])
+        self.assertIn("cmake/acme_gain.cmake", document["warnings"][0]["message"])
+
+        result = self.run_tool("-C", "project", "add", "acme_gain", "--path", "../acme_gain")
+        self.assertIn("warning: acme_gain brings CMake code", result.stderr)
+        self.assertIn("Added acme_gain 1.2.3", result.stdout)
+
+    def test_add_refuses_what_makes_no_sense(self):
+        self.write_manifest()
+
+        for args in ([], ["acme_gain", "--git", "url", "--path", "dir"], ["acme_gain", "--tag", "v1"], ["acme_gain", "acme_core", "--path", "dir"], ["acme_gain", "--git"], ["acme_gain@^1.0", "--path", "dir"], ["acme_gain", "--frobnicate"]):
+            self.assertEqual(self.add(*args, exit_code=2)["error"]["code"], "usage", args)
+
+    def test_remove_takes_a_dependency_out_of_the_manifest_and_the_lock(self):
+        self.make_package("acme_gain")
+        self.write_manifest("  yup_gui:\n  acme_gain: { path: ../acme_gain }  # the gain\n  yup_core:\n")
+        self.sync()
+
+        document = self.run_json("-C", "project", "remove", "acme_gain", "yup_core")
+        self.assertEqual(document["data"]["removed"], ["acme_gain", "yup_core"])
+        self.assertTrue(self.manifest().endswith("dependencies:\n  yup_gui:\n"))
+        self.assertEqual((self.lock()["dependencies"], self.lock()["packages"]), (["yup_gui"], []))
+        self.assertIn("Removed yup_gui", self.run_tool("-C", "project", "remove", "yup_gui").stdout)
+
+    def test_remove_changes_nothing_when_it_cannot(self):
+        self.make_package("acme_gain", dependencies="yup_core acme_core")
+        self.make_package("acme_core", name="acme_core")
+        self.write_manifest("  acme_gain: { path: ../acme_gain }\n  acme_core: { path: ../acme_core }\n")
+        self.sync()
+        manifest = self.manifest()
+
+        self.assertEqual(self.run_json("-C", "project", "remove", "yup_gui", exit_code=10)["error"]["code"], "not_found")
+        self.assertIn("acme_gain needs acme_core", self.run_json("-C", "project", "remove", "acme_core", exit_code=4)["error"]["message"])
+        self.assertEqual(self.run_json("-C", "project", "remove", exit_code=2)["error"]["code"], "usage")
+        self.assertEqual(self.manifest(), manifest)
+
+    # ==== set
+
+    def set(self, *args, exit_code=0):
+        return self.run_json("-C", "project", "set", *args, exit_code=exit_code)
+
+    def test_set_changes_a_value_and_the_lock_follows(self):
+        self.write_manifest()
+
+        self.set("project.version", "0.4.0")
+        self.set("plugin.formats", "clap", "vst3", "au")
+        self.set("plugin.isSynth", "true")
+        self.set("custom.voices", "16")
+        self.set("custom.greeting", "hello world")
+        self.set("project.company", "42")
+
+        manifest = self.manifest()
+        for line in ('  version: "0.4.0"\n', "  formats: [clap, vst3, au]\n", "  isSynth: true\n", "  voices: 16\n", '  greeting: "hello world"\n', '  company: "42"\n'):
+            self.assertIn(line, manifest)
+
+        lock = self.lock()
+        self.assertEqual(lock["project"], {"name": "Demo", "version": "0.4.0", "company": "42"})
+        self.assertEqual(lock["plugin"], {"code": "Demo", "formats": ["clap", "vst3", "au"], "isSynth": True})
+        self.assertEqual(lock["custom"], {"voices": 16, "greeting": "hello world"})
+        self.assertEqual(self.run_tool("-C", "project", "get", "custom.greeting").stdout, "hello world\n")
+        self.assertIn("Set project.version to", self.run_tool("-C", "project", "set", "project.version", "0.5.0").stdout)
+
+    def test_set_moves_the_framework(self):
+        repository, commits = self.make_releases()
+        self.write_manifest(framework=f"git: {repository}\n  tag: v9.0.0")
+        self.sync()
+
+        self.set("yup.tag", "v9.1.0")
+        self.assertEqual((self.lock()["yup"]["version"], self.lock()["yup"]["commit"]), ("9.1.0", commits["9.1.0"]))
+
+    def test_set_changes_nothing_when_the_value_is_refused(self):
+        self.write_manifest()
+        self.sync()
+        manifest = self.manifest()
+
+        self.assertIn("project.name", self.set("project.name", "My Demo", exit_code=3)["error"]["details"]["problems"][0])
+        self.assertIn("project.version", self.set("project.version", "1.0", exit_code=3)["error"]["details"]["problems"][0])
+
+        for args in (["dependencies.yup_core", "x"], ["project", "x"], ["custom.a.b", "x"], ["project.version"], []):
+            self.assertEqual(self.set(*args, exit_code=2)["error"]["code"], "usage", args)
+
+        self.assertEqual(self.set("project.version", "9.9.9", "--dry-run")["data"], {"key": "project.version", "yaml": '"9.9.9"'})
+        self.assertEqual(self.manifest(), manifest)
+
+    # ==== update
+
+    def test_update_moves_a_branch_to_its_newest_commit(self):
+        repository = self.make_package("acme_gain")
+        first = self.commit(repository)
+        self.write_manifest(f"  yup_gui:\n  acme_gain: {{ git: {repository}, branch: main }}\n")
+        self.sync()
+
+        self.assertEqual(self.run_json("-C", "project", "update")["data"]["updated"], [])
+        self.assertIn("Everything is as new as the manifest allows", self.run_tool("-C", "project", "update").stdout)
+
+        self.make_package("acme_gain", version="1.3.0")
+        second = self.commit(repository)
+
+        dry = self.run_json("-C", "project", "update", "--dry-run")
+        self.assertEqual(dry["data"]["updated"], [{"name": "acme_gain", "from": "1.2.3", "to": "1.3.0", "commit": second}])
+        self.assertEqual(self.package("acme_gain")["commit"], first)
+
+        self.assertEqual(self.run_json("-C", "project", "update", "yup")["data"]["updated"], [])
+        self.assertEqual(self.package("acme_gain")["commit"], first)
+
+        result = self.run_tool("-C", "project", "update", "acme_gain")
+        self.assertEqual(result.stdout, f"Updated acme_gain 1.2.3 ({first[:7]}) to 1.3.0 ({second[:7]})\n")
+        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["version"]), (second, "1.3.0"))
+
+    def test_update_moves_the_framework_to_the_newest_release_of_its_range(self):
+        repository, commits = self.make_releases()
+        environment = {"YUP_REPOSITORY": str(repository)}
+
+        self.write_manifest(framework='version: "=9.0.0"')
+        self.sync(env=environment)
+        self.write_manifest(framework='version: "^9.0"')
+        self.sync(env=environment)
+        self.assertEqual(self.lock()["yup"]["version"], "9.0.0")
+
+        result = self.run_tool("-C", "project", "update", "yup", "--json", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["data"]["updated"], [{"name": "yup", "from": "9.0.0", "to": "9.1.0", "commit": commits["9.1.0"]}])
+        self.assertEqual(self.lock()["yup"]["commit"], commits["9.1.0"])
+
+    def test_update_refuses_what_is_not_a_dependency(self):
+        self.write_manifest()
+        self.assertEqual(self.run_json("-C", "project", "update", "acme_gain", exit_code=10)["error"]["code"], "not_found")
+
 
 if __name__ == "__main__":
     unittest.main()

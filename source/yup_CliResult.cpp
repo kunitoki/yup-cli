@@ -106,16 +106,23 @@ int printCliResult (const CliResult& result, const String& command, bool asJson)
             error = var (object.get());
         }
 
+        Array<var> warnings;
+        for (const auto& warning : result.warnings)
+            warnings.add (makeCliObject ({ { "code", warning.code }, { "message", warning.message } }));
+
         const auto document = makeCliObject ({ { "schema", "yup.cli/1" },
                                                { "command", command },
                                                { "ok", ! result.failed() },
                                                { "data", result.failed() ? var() : result.data },
-                                               { "warnings", Array<var>() },
+                                               { "warnings", warnings },
                                                { "error", error } });
 
         std::cout << JSON::toString (document, JSON::FormatOptions().withSpacing (JSON::Spacing::none)) << std::endl;
         return exitCode;
     }
+
+    for (const auto& warning : result.warnings)
+        std::cerr << "warning: " << warning.message << std::endl;
 
     if (result.failed())
     {

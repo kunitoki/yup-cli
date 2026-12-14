@@ -76,6 +76,15 @@ struct CliSyncOptions
 
     /** Leaves yup.lock and the bootstrap as they are. What is missing is still fetched into .yup, which is a cache. */
     bool isDryRun = false;
+
+    /** Looks up everything again, instead of keeping the releases and the commits the lock pins. */
+    bool updatesAll = false;
+
+    /** Looks up these again: "yup" for the framework, and the names of dependencies. */
+    yup::StringArray updated;
+
+    /** Whether what the lock pins for a name is looked up again. */
+    bool updates (const yup::String& name) const { return updatesAll || updated.contains (name); }
 };
 
 /** What synchronising a project did. */

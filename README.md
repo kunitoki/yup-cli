@@ -1,4 +1,12 @@
-# yup
+<p align="center">
+  <img src="assets/logo.png" alt="YUP CLI" width="160" height="160">
+</p>
+
+<h1 align="center">YUP Command Line Tooling</h1>
+
+<p align="center">
+  <a href="https://github.com/kunitoki/yup-cli/actions/workflows/build.yml"><img src="https://github.com/kunitoki/yup-cli/actions/workflows/build.yml/badge.svg" alt="CI"></a>
+</p>
 
 The command line tool of [YUP](https://github.com/kunitoki/yup): it creates and
 manages YUP projects and their modules, cargo style.

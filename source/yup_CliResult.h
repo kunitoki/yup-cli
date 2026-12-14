@@ -27,6 +27,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 //==============================================================================
 /** Why a command failed. The value of each is the exit code of the process. */
@@ -74,6 +75,15 @@ struct CliError
     yup::StringArray problems;
 };
 
+/** Something a command tells besides its result. */
+struct CliWarning
+{
+    /** A stable name for the kind of warning, such as "cmake_support". */
+    yup::String code;
+    /** A human-readable message. */
+    yup::String message;
+};
+
 /** A value, or the failure that kept it from being made. */
 template <typename Value>
 struct CliOutcome
@@ -113,12 +123,17 @@ struct CliResult
     /** Whether the result is a failure. */
     bool failed() const { return error.has_value(); }
 
+    /** Adds something to tell besides the result, which does not make it a failure. */
+    void warn (yup::String code, yup::String message) { warnings.push_back ({ std::move (code), std::move (message) }); }
+
     /** The result of the command as an object. */
     yup::var data;
     /** The result of the command as text. */
     yup::String text;
     /** The failure held by the result, if it failed. */
     std::optional<CliError> error;
+    /** What the command tells besides its result, which did not keep it from succeeding. */
+    std::vector<CliWarning> warnings;
 };
 
 /** Prints a result, as one JSON document or as text, and returns the exit code of the process.

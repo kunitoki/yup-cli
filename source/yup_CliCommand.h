@@ -95,11 +95,16 @@ const CliCommand* findCliCommand (const yup::String& name);
 const std::vector<CliOption>& getCliGlobalOptions();
 
 //==============================================================================
+CliCommand makeCliAddCommand();
 CliCommand makeCliGetCommand();
 CliCommand makeCliHelpCommand();
+CliCommand makeCliInitCommand();
 CliCommand makeCliListCommand();
 CliCommand makeCliMetadataCommand();
 CliCommand makeCliModuleCheckCommand();
+CliCommand makeCliRemoveCommand();
+CliCommand makeCliSetCommand();
 CliCommand makeCliSyncCommand();
 CliCommand makeCliTreeCommand();
+CliCommand makeCliUpdateCommand();
 CliCommand makeCliVersionCommand();

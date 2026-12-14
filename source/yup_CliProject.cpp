@@ -194,7 +194,7 @@ CliOutcome<Framework> resolveFramework (const File& root, const CliFramework& wa
         framework.lock.reference = isRelease ? String() : reference.getName();
 
         // A lock keeps what it pins for as long as the manifest still asks for the same
-        if (oldLock.has_value() && oldLock->framework.source == "git" && oldLock->framework.git == reference.repository && oldLock->framework.reference == framework.lock.reference)
+        if (oldLock.has_value() && ! options.updates ("yup") && oldLock->framework.source == "git" && oldLock->framework.git == reference.repository && oldLock->framework.reference == framework.lock.reference)
         {
             const auto lockedVersion = CliVersion::parse (oldLock->framework.version);
             const auto isAllowed = isRelease ? (range.has_value() && lockedVersion.has_value() && range->matches (*lockedVersion))
@@ -311,7 +311,7 @@ CliOutcome<Package> resolvePackage (const File& root, const CliDependency& wante
         package.lock.reference = reference.getName();
         package.lock.subdir = subdir;
 
-        if (isLocked && reference.isMoving())
+        if (isLocked && reference.isMoving() && ! options.updates (wanted.name))
         {
             package.lock.commit = locked->commit;
         }
