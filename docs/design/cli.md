@@ -206,6 +206,9 @@ the sources are the commit of the module folder, which has to be committed and
 pushed to a remote `origin` reachable over https. A version that is in the
 registry is never written again.
 
+A pull request is not a publication: the registry checks it and builds the
+module, then one of its maintainers approves it, for every version.
+
 Both commands open the pull request with `gh`, the command of GitHub: they fork
 the repository the index of the registry names, clone the fork in
 `YUP_HOME/cache/publish`, commit the change on a branch made from the registry

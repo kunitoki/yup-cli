@@ -124,9 +124,9 @@ by the commit and the tree hash of the package.
 - The checks build the `example` of the version on every platform it lists: the
   test project adds it with `add_subdirectory` after the dependencies, and
   builds the targets it defines.
-- The first version of a module that has `cmake` is approved by a registry
-  maintainer, whether the module is new or not. Later versions follow the usual
-  rules.
+- Every version is approved by a registry maintainer, like any other change.
+  For the first version of a module that has `cmake`, and for each later one
+  that changes it, the maintainer reads the CMake code.
 
 ## What a user is told
 

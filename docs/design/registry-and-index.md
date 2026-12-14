@@ -160,15 +160,17 @@ the change. The `change` of the JSON output tells what it does:
   "newVersions": [{ "module": "acme_knobs", "version": "0.4.3" }],
   "yanked": [],
   "outside": [],
-  "needsMaintainer": false,
-  "reasons": []
+  "needsMaintainer": true,
+  "reasons": ["a new version: acme_knobs 0.4.3"]
 }
 ```
 
-`needsMaintainer` and its `reasons` apply the table of
-[Who can merge what](#who-can-merge-what). Next to `change`, `builds` lists what
-the checks build: each new version with its `platforms` and, as `yup`, the oldest
-and the newest release of the framework it supports. Problems are a failure, with the
+`needsMaintainer` is always true, and `reasons` is what the maintainer has to
+look at, from the table of [Who can merge what](#who-can-merge-what). Next to
+`change`, `builds` lists what the checks build: each new version with its
+`platforms` and, as `yup`, the oldest and the newest release of the framework it
+supports. It also has what a review compares: `hosted: true`, or the `source` of
+the version, and the `previous` version with its commit. Problems are a failure, with the
 exit code 12 and one line each, starting with the file they are in.
 
 For every entry:
@@ -198,15 +200,25 @@ For a change:
 
 ## Who can merge what
 
-| Change | Needs |
+Nothing is merged by itself. Every change needs passing checks and the approval
+of a registry maintainer on its last commit, so that a new push asks for a new
+approval. A module that was fine can be followed by a version that is not: every
+version is read, whoever publishes it.
+
+| Change | What the maintainer looks at |
 | --- | --- |
-| A new version, a metadata edit or a yank, by an owner of the vendor or a maintainer of the module | Passing checks. Merged automatically. |
-| A new vendor or a change of its owners | Approval of a registry maintainer. |
-| A new module | Approval of a registry maintainer, who checks that the name is fair and the module is what it says. |
-| The first version of a module with `cmake` | Approval of a registry maintainer, who reads its CMake code. |
-| A change by anyone else, or outside `registry/` and `hosted/` | Approval of a registry maintainer. |
+| A new version | What changed in the sources since the version before it. |
+| A new vendor or a change of its owners | Who claims the prefix. |
+| A new module | That the name is fair and the module is what it says. |
+| The first version of a module with `cmake` | Its CMake code. |
+| A yank or a metadata edit | That it comes from an owner of the vendor or a maintainer of the module. |
+| A change by anyone else, or outside `registry/` and `hosted/` | Everything. |
 
 Ownership is always read from the base branch, never from the pull request.
+
+What is approved is what gets used: a version is a commit and the tree hash of
+its files, both in the entry that was reviewed, and the tool refuses sources
+that do not match them.
 
 ## Pull request pipeline
 
@@ -216,10 +228,10 @@ Ownership is always read from the base branch, never from the pull request.
    oldest and the newest supported framework release, create a console project
    with the CLI, add the module, configure and build. Builds the `example` of
    the module when it has one. No secrets, no cache writes.
-3. **merge**, on `workflow_run`, with write access. It never checks out nor runs
-   anything from the pull request. It reads the pull request through the API,
-   confirms that the checks passed for its exact head commit, applies the table
-   above, and merges that commit.
+3. **approval**, by a registry maintainer. No workflow merges: the ruleset of
+   the default branch asks for the checks above and for the approval of a code
+   owner on the last push. The summary of the checks lists what to read, with a
+   link to what changed in the sources since the version before.
 4. On `main`: build results are written to the branch `builds`, the index and
    the website are built and deployed.
 5. On a schedule: when the framework has a new release, the latest version of
@@ -228,7 +240,7 @@ Ownership is always read from the base branch, never from the pull request.
 The checks run the released `yup` binary, verified by its attestation, and
 never code from the pull request. The build step compiles and runs the code of
 the module, so its result is a statement about quality, not a security boundary:
-the boundary is step 3.
+the boundary is the approval of step 3.
 
 ## Build results: `builds/<name>/<version>.json`
 

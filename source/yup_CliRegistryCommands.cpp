@@ -336,7 +336,8 @@ CliOutcome<Change> readChange (const CliRegistry& registry, const String& baseRe
     if (change.vendors.size() > 1)
         problems.add ("the change touches the entries of more than one vendor: " + change.vendors.joinIntoString (", "));
 
-    // ==== Who has to approve it
+    // ==== What the maintainer who approves it has to look at. Nothing is merged without one: a version
+    // that was fine can be followed by one that is not, so every publish is read
     for (const auto& vendor : change.newVendors)
         change.reasons.add ("a new vendor: " + vendor);
 
@@ -351,6 +352,8 @@ CliOutcome<Change> readChange (const CliRegistry& registry, const String& baseRe
         const auto* entry = registry.findModule (name);
         const auto* added = entry != nullptr ? entry->findVersion (version) : nullptr;
 
+        change.reasons.add ("a new version: " + name + " " + version);
+
         const auto hadCmake = entry != nullptr && std::any_of (entry->versions.begin(), entry->versions.end(), [&] (const CliRegistryVersion& other)
         {
             return other.cmake.isNotEmpty() && ! change.isNewVersion (name, other.version);
@@ -359,6 +362,9 @@ CliOutcome<Change> readChange (const CliRegistry& registry, const String& baseRe
         if (added != nullptr && added->cmake.isNotEmpty() && ! hadCmake && ! change.reasons.contains ("the first version of " + name + " with CMake code"))
             change.reasons.add ("the first version of " + name + " with CMake code");
     }
+
+    for (const auto& [name, version] : change.yanked)
+        change.reasons.add ("whether " + name + " " + version + " is yanked changes");
 
     if (! change.outside.isEmpty())
         change.reasons.add ("changes outside registry/ and hosted/: " + change.outside.joinIntoString (", "));
@@ -397,7 +403,7 @@ var describeChange (const Change& change)
                             { "newVersions", describeVersions (change.newVersions) },
                             { "yanked", describeVersions (change.yanked) },
                             { "outside", change.outside },
-                            { "needsMaintainer", ! change.reasons.isEmpty() },
+                            { "needsMaintainer", true },
                             { "reasons", change.reasons } });
 }
 
@@ -498,7 +504,28 @@ CliResult runValidate (const CliContext& context)
                     StringArray frameworks { supported[supported.size() - 1].toRawUTF8() };
                     frameworks.addIfNotAlreadyThere (supported[0]);
 
-                    builds.add (makeCliObject ({ { "module", entry.name }, { "version", version.version }, { "platforms", version.platforms }, { "yup", frameworks } }));
+                    DynamicObject::Ptr build = new DynamicObject();
+                    build->setProperty ("module", entry.name);
+                    build->setProperty ("version", version.version);
+                    build->setProperty ("platforms", version.platforms);
+                    build->setProperty ("yup", frameworks);
+
+                    // What a reviewer compares: the sources of the version, and the ones of the version published before it
+                    if (version.isHosted)
+                        build->setProperty ("hosted", true);
+                    else
+                        build->setProperty ("source", makeCliObject ({ { "git", version.git }, { "commit", version.commit }, { "subdir", version.subdir } }));
+
+                    const auto previous = std::find_if (entry.versions.begin(), entry.versions.end(), [&] (const CliRegistryVersion& other)
+                    {
+                        return ! change->isNewVersion (entry.name, other.version) && *CliVersion::parse (other.version) < *CliVersion::parse (version.version);
+                    });
+
+                    if (previous != entry.versions.end())
+                        build->setProperty ("previous", previous->isHosted ? makeCliObject ({ { "version", previous->version } })
+                                                                             : makeCliObject ({ { "version", previous->version }, { "git", previous->git }, { "commit", previous->commit } }));
+
+                    builds.add (var (build.get()));
                 }
             }
         }
@@ -531,7 +558,7 @@ CliResult runValidate (const CliContext& context)
         data->setProperty ("change", describeChange (*change));
         data->setProperty ("builds", builds);
 
-        text << (change->reasons.isEmpty() ? "\nThe change needs no approval of a maintainer" : "\nThe change needs the approval of a maintainer:");
+        text << (change->reasons.isEmpty() ? "\nThe change needs the approval of a maintainer" : "\nThe change needs the approval of a maintainer, who looks at:");
 
         for (const auto& reason : change->reasons)
             text << "\n  " << reason;

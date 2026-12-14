@@ -257,14 +257,15 @@ CliResult finishChange (const RegistryCheckout& checkout, const std::vector<Regi
 
     if (checkout.upstream.isEmpty())
         return CliResult::ok (var (data.get()), "Wrote " + paths.joinIntoString (", ") + " in " + checkout.folder.getFullPathName()
-                                                    + "\n\nCommit them on a branch, push it and open a pull request named '" + title + "'");
+                                                    + "\n\nCommit them on a branch, push it and open a pull request named '" + title + "'."
+                                                    + "\nA maintainer of the registry approves it before it is merged.");
 
     const auto address = openPullRequest (checkout, title, body);
     if (address.failed())
         return CliResult::fail (*address.error);
 
     data->setProperty ("pullRequest", *address.value);
-    return CliResult::ok (var (data.get()), "Opened " + *address.value);
+    return CliResult::ok (var (data.get()), "Opened " + *address.value + "\nIt is checked, then approved by a maintainer of the registry before it is merged.");
 }
 
 //==============================================================================

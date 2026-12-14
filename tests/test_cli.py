@@ -1690,7 +1690,7 @@ class RegistryTests(RegistryTestCase):
     def branch(self, name="change"):
         self.git(self.market, "checkout", "--quiet", "-b", name)
 
-    def test_validate_lets_an_owner_publish_a_version_without_approval(self):
+    def test_validate_asks_a_maintainer_for_every_version_even_of_its_owner(self):
         self.branch()
         commit, tree = self.make_source("acme_gain", "1.3.0", "yup_core acme_core")
         self.write_version("acme_gain", "1.3.0", commit, tree, dependencies="  yup_core:\n  acme_core: ^0.9\n")
@@ -1699,18 +1699,19 @@ class RegistryTests(RegistryTestCase):
         for author in ("octocat", "Mona"):
             document = self.validate("--base", "main", "--author", author)
             self.assertEqual(document["data"]["verified"], ["acme_gain 1.3.0"])
-            self.assertEqual(document["data"]["builds"], [{"module": "acme_gain", "version": "1.3.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"]}])
+            self.assertEqual(document["data"]["builds"], [{"module": "acme_gain", "version": "1.3.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"],
+                                                           "source": {"git": "https://git.example/acme_gain.git", "commit": commit, "subdir": "."},
+                                                           "previous": {"version": "1.2.3", "git": "https://git.example/acme_gain.git", "commit": self.gain_commit}}])
             self.assertEqual(document["data"]["change"], {"base": self.git(self.market, "rev-parse", "main"), "vendors": ["acme"], "newVendors": [], "newModules": [],
                                                            "newVersions": [{"module": "acme_gain", "version": "1.3.0"}], "yanked": [], "outside": [],
-                                                           "needsMaintainer": False, "reasons": []})
+                                                           "needsMaintainer": True, "reasons": ["a new version: acme_gain 1.3.0"]})
             self.commit(self.market, "acme_gain 1.3.0") if author == "octocat" else None
 
         document = self.validate("--base", "main", "--author", "stranger")
-        self.assertEqual(document["data"]["change"]["reasons"], ["stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
-        self.assertTrue(document["data"]["change"]["needsMaintainer"])
+        self.assertEqual(document["data"]["change"]["reasons"], ["a new version: acme_gain 1.3.0", "stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
 
         text = self.run_tool("registry", "validate", "market", "--base", "main", "--author", "octocat", env=self.environment).stdout
-        self.assertTrue(text.endswith("Checked the sources of acme_gain 1.3.0\nThe change needs no approval of a maintainer\n"), text)
+        self.assertTrue(text.endswith("Checked the sources of acme_gain 1.3.0\nThe change needs the approval of a maintainer, who looks at:\n  a new version: acme_gain 1.3.0\n"), text)
 
     def test_validate_never_lets_a_published_version_change(self):
         self.branch()
@@ -1720,7 +1721,7 @@ class RegistryTests(RegistryTestCase):
         path.write_text(published + "yanked: It crashes\n")
         document = self.validate("--base", "main", "--author", "mona")
         self.assertEqual(document["data"]["change"]["yanked"], [{"module": "acme_gain", "version": "1.2.3"}])
-        self.assertEqual((document["data"]["verified"], document["data"]["change"]["needsMaintainer"]), ([], False))
+        self.assertEqual((document["data"]["verified"], document["data"]["change"]["reasons"]), ([], ["whether acme_gain 1.2.3 is yanked changes"]))
 
         path.write_text(published.replace("license: ISC", "license: MIT"))
         self.assert_problem(self.problems("--base", "main"), "registry/modules/acme_gain/versions/1.2.3.yaml: a published version never changes, except for yanked")
@@ -1745,10 +1746,13 @@ class RegistryTests(RegistryTestCase):
         self.write("market/hosted/acme_delay/yup.yaml", manifest)
         self.write_version("acme_delay", "1.0.0", None, tree_hash(self.market / "hosted/acme_delay"), extra="cmake: cmake/acme_delay.cmake\nexample: example\n")
 
-        change = self.validate("--base", "main", "--author", "stranger")["data"]["change"]
+        document = self.validate("--base", "main", "--author", "stranger")
+        change = document["data"]["change"]
         self.assertEqual((change["newModules"], change["outside"], change["needsMaintainer"]), (["acme_delay"], [".github/workflows/build.yml"], True))
+        self.assertEqual(document["data"]["builds"], [{"module": "acme_delay", "version": "1.0.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"], "hosted": True}])
         self.assertEqual(change["reasons"], ["the owners of acme change",
                                              "a new module: acme_delay",
+                                             "a new version: acme_delay 1.0.0",
                                              "the first version of acme_delay with CMake code",
                                              "changes outside registry/ and hosted/: .github/workflows/build.yml",
                                              "stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
@@ -2238,7 +2242,7 @@ class AuthoringTests(RegistryTestCase):
 
         # What was written is a change the registry accepts from a maintainer of the module
         validated = self.tool("registry", "validate", "market", "--base", "main", "--author", "mona")["data"]
-        self.assertEqual((validated["verified"], validated["change"]["needsMaintainer"]), (["acme_gain 1.3.0"], False))
+        self.assertEqual((validated["verified"], validated["change"]["reasons"]), (["acme_gain 1.3.0"], ["a new version: acme_gain 1.3.0"]))
 
         self.assertIn("is published already", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
 
@@ -2283,7 +2287,7 @@ class AuthoringTests(RegistryTestCase):
         self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published + 'yanked: "It crashes: use 1.3.0"\n')
 
         change = self.tool("registry", "validate", "market", "--base", "main", "--author", "octocat")["data"]["change"]
-        self.assertEqual((change["yanked"], change["needsMaintainer"]), ([{"module": "acme_gain", "version": "1.2.3"}], False))
+        self.assertEqual((change["yanked"], change["needsMaintainer"]), ([{"module": "acme_gain", "version": "1.2.3"}], True))
 
         self.tool("yank", "acme_gain@1.2.3", "--undo", "--registry-dir", "market")
         self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published)
@@ -2329,7 +2333,7 @@ class AuthoringTests(RegistryTestCase):
         self.assertTrue(log[2].startswith(f"pr create --repo https://git.example/hub/market --head tester:{branch} --title beta_delay 0.1.0 --body "), log[2])
 
         # A second change starts from the registry again, in the same clone
-        self.assertEqual(self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout, "Opened https://git.example/hub/market/pull/7\n")
+        self.assertEqual(self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout, "Opened https://git.example/hub/market/pull/7\nIt is checked, then approved by a maintainer of the registry before it is merged.\n")
         self.assertEqual(self.git(fork, "show", "--name-only", "--format=%s", "yank/acme_gain-1.2.3").split(), ["Yank", "acme_gain", "1.2.3", "registry/modules/acme_gain/versions/1.2.3.yaml"])
         self.assertEqual(self.tool("publish", "work/beta_delay", "--hosted", "--offline", exit_code=5)["error"]["code"], "network")
 
