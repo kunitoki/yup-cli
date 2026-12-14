@@ -206,7 +206,8 @@ function (_yup_bootstrap_add_dependencies output_cmake_files)
         endif()
     endforeach()
 
-    add_subdirectory ("${framework}" "${CMAKE_BINARY_DIR}/_yup/framework")
+    # Only what the targets of the project need of the framework is built, not everything it has
+    add_subdirectory ("${framework}" "${CMAKE_BINARY_DIR}/_yup/framework" EXCLUDE_FROM_ALL)
 
     # ==== The packages
     set (names "")

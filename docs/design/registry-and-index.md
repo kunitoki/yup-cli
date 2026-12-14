@@ -166,7 +166,9 @@ the change. The `change` of the JSON output tells what it does:
 ```
 
 `needsMaintainer` and its `reasons` apply the table of
-[Who can merge what](#who-can-merge-what). Problems are a failure, with the
+[Who can merge what](#who-can-merge-what). Next to `change`, `builds` lists what
+the checks build: each new version with its `platforms` and, as `yup`, the oldest
+and the newest release of the framework it supports. Problems are a failure, with the
 exit code 12 and one line each, starting with the file they are in.
 
 For every entry:

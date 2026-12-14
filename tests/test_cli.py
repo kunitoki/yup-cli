@@ -1687,6 +1687,7 @@ class RegistryTests(RegistryTestCase):
         for author in ("octocat", "Mona"):
             document = self.validate("--base", "main", "--author", author)
             self.assertEqual(document["data"]["verified"], ["acme_gain 1.3.0"])
+            self.assertEqual(document["data"]["builds"], [{"module": "acme_gain", "version": "1.3.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"]}])
             self.assertEqual(document["data"]["change"], {"base": self.git(self.market, "rev-parse", "main"), "vendors": ["acme"], "newVendors": [], "newModules": [],
                                                            "newVersions": [{"module": "acme_gain", "version": "1.3.0"}], "yanked": [], "outside": [],
                                                            "needsMaintainer": False, "reasons": []})

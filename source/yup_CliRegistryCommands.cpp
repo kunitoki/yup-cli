@@ -445,6 +445,7 @@ CliResult runValidate (const CliContext& context)
 
     // ==== What needs the network: the releases of the framework and the sources. A change only has its new versions checked
     StringArray verified;
+    Array<var> builds;
     const auto isOffline = context.options.offline || ! isCliGitAvailable();
 
     if (! isOffline && problems.isEmpty())
@@ -479,8 +480,26 @@ CliResult runValidate (const CliContext& context)
                 for (const auto& problem : found)
                     problems.add (getVersionPath (entry.name, version.version) + ": " + problem);
 
-                if (found.isEmpty())
-                    verified.add (entry.name + " " + version.version);
+                if (! found.isEmpty())
+                    continue;
+
+                verified.add (entry.name + " " + version.version);
+
+                // What the checks of a change build: the new version, with the oldest and the newest release of the framework it supports
+                StringArray supported;
+                const auto range = CliVersionRange::parse (version.frameworkRange);
+
+                for (const auto& release : releases.getReference())
+                    if (range.has_value() && range->matches (*CliVersion::parse (release.version)))
+                        supported.add (release.version);
+
+                if (isNew && ! supported.isEmpty())
+                {
+                    StringArray frameworks { supported[supported.size() - 1].toRawUTF8() };
+                    frameworks.addIfNotAlreadyThere (supported[0]);
+
+                    builds.add (makeCliObject ({ { "module", entry.name }, { "version", version.version }, { "platforms", version.platforms }, { "yup", frameworks } }));
+                }
             }
         }
     }
@@ -510,6 +529,7 @@ CliResult runValidate (const CliContext& context)
     if (change.has_value())
     {
         data->setProperty ("change", describeChange (*change));
+        data->setProperty ("builds", builds);
 
         text << (change->reasons.isEmpty() ? "\nThe change needs no approval of a maintainer" : "\nThe change needs the approval of a maintainer:");
 
