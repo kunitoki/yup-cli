@@ -35,14 +35,17 @@ jobs:
           - platform: macos-universal
             os: macos-latest
             binary: build/yup
-            options: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
-          # The oldest runners, so that the binaries run on distributions that are not the newest
+            options: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"'
+          # The oldest runners and the runtime of the compiler linked in, so that the binaries run on
+          # distributions that are not the newest
           - platform: linux-x64
             os: ubuntu-22.04
             binary: build/yup
+            options: '-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"'
           - platform: linux-arm64
             os: ubuntu-22.04-arm
             binary: build/yup
+            options: '-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"'
           # The runtime of the compiler is linked in: the binary needs nothing installed
           - platform: windows-x64
             os: windows-latest
@@ -62,7 +65,7 @@ jobs:
       - name: Build the tool
         shell: bash
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYUP_CLI_BUILD_TESTS=OFF "${{ matrix.options }}"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYUP_CLI_BUILD_TESTS=OFF ${{ matrix.options }}
           cmake --build build --config Release --parallel
 
       - uses: actions/setup-python@v7

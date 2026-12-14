@@ -2167,10 +2167,16 @@ class SelfUpdateTests(CliTestCase):
         self.tool.parent.mkdir()
         shutil.copy2(BINARY, self.tool)
 
-        for folder, version in (("latest/download", "9.9.9"), ("download/v9.9.9", "9.9.9"), ("download/v9.0.0", "9.0.0")):
-            self.make_release(folder, version)
+        # The latest release is one of the releases: the same files at another address
+        self.make_release("download/v9.0.0", "9.0.0")
+        self.make_release("download/v9.9.9", "9.9.9")
+        shutil.copytree(self.root / "releases/download/v9.9.9", self.root / "releases/latest/download")
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *args: http.server.SimpleHTTPRequestHandler(*args, directory=str(self.root / "releases")))
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *args: Handler(*args, directory=str(self.root / "releases")))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -2179,7 +2185,8 @@ class SelfUpdateTests(CliTestCase):
     def make_release(self, folder, version, platforms=None):
         """A release whose yup is a script that tells its version, described as the release workflow does."""
         release = self.root / "releases" / folder
-        release.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(release, ignore_errors=True)
+        release.mkdir(parents=True)
         self.write("package/yup", f"#!/bin/sh\necho 'yup {version}'\n")
         (self.root / "package/yup").chmod(0o755)
 

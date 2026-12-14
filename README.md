@@ -25,6 +25,30 @@ The rule that keeps it simple: **the CLI resolves, CMake builds.** `yup` turns
 `yup.yaml` into a pinned `yup.lock`, and one CMake file committed in the project
 builds from that lock. A fresh clone builds with only CMake and git.
 
+## Installing
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kunitoki/yup-cli/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/kunitoki/yup-cli/main/install.ps1 | iex
+```
+
+Both download the binary of the latest release for the machine, check it
+against the checksums of the release and put it in `~/.yup/bin`.
+`YUP_VERSION` takes another release and `YUP_INSTALL_DIR` another folder.
+`yup self update` moves an installed tool to the latest release.
+
+A release is made by pushing a tag `v<version>`, the version of
+`CMakeLists.txt`: the `Release` workflow builds the binaries for macOS
+(universal), Linux and Windows (x64 and arm64), attests where they were built
+and publishes them with `checksums.txt` and `release.json`.
+
 ## Status
 
 Early. Projects work with a framework and modules that are folders or git
@@ -39,7 +63,8 @@ repositories; the registry comes next:
 | Projects: `new`, `init`, `add`, `remove`, `set`, `update`, `sync`, `list`, `tree`, `graph`, `metadata`, `get` | Implemented |
 | Registry: `registry validate` and `registry build-index` | Implemented |
 | Registry modules in projects: the resolver and the index over HTTP with a cache, `search`, `info`, `outdated`, `why` | Implemented |
-| Releases, install scripts, publishing | Next |
+| The release workflow, the install scripts and `self update` | Written; no release was made yet |
+| Publishing: `module new`, `publish`, `yank` | Next |
 | Build wrappers, `mcp`, `schema` | Later |
 
 ## Design

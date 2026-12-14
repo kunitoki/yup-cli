@@ -43,19 +43,6 @@ bool isLogin (const String& text)
         && ! text.startsWithChar ('-') && ! text.endsWithChar ('-');
 }
 
-/** A module name is a vendor id, then words of lowercase letters and digits after underscores: 64 characters at most. */
-bool isModuleName (const String& text)
-{
-    auto words = StringArray::fromTokens (text, "_", {});
-    const auto vendor = words[0];
-    words.remove (0);
-
-    return text.length() <= 64 && isCliVendorId (vendor) && ! words.isEmpty() && std::all_of (words.begin(), words.end(), [] (const String& word)
-    {
-        return word.isNotEmpty() && word.containsOnly (lowercaseLettersAndDigits);
-    });
-}
-
 Array<File> findSorted (const File& folder, int whatToLookFor, const String& pattern = "*")
 {
     auto files = folder.findChildFiles (whatToLookFor, false, pattern);
@@ -163,7 +150,7 @@ CliRegistryModule readModule (const File& folder, StringArray& problems)
     entry.vendor = entry.name.upToFirstOccurrenceOf ("_", false, false);
     entry.hasReadme = folder.getChildFile ("README.md").existsAsFile();
 
-    if (! isModuleName (entry.name))
+    if (! isCliModuleName (entry.name))
         problems.add ("the name of the folder must be a module name: the vendor id, then words of lowercase letters and digits after underscores");
 
     const auto file = folder.getChildFile ("module.yaml");

@@ -76,12 +76,8 @@ bool isCliGitAvailable()
     return runCliGit ({ "--version" }).wasOk();
 }
 
-ResultValue<String> runCliGit (const StringArray& arguments)
+ResultValue<String> runCliProcess (const StringArray& command)
 {
-    StringArray command;
-    command.add (getGitExecutable());
-    command.addArray (arguments);
-
     ChildProcess process;
 
     if (! process.start (command))
@@ -91,9 +87,18 @@ ResultValue<String> runCliGit (const StringArray& arguments)
     process.waitForProcessToFinish (-1);
 
     if (process.getExitCode() != 0)
-        return makeResultValueFail (output.trim().isNotEmpty() ? output.trim() : "git " + arguments.joinIntoString (" ") + " failed");
+        return makeResultValueFail (output.trim().isNotEmpty() ? output.trim() : command.joinIntoString (" ") + " failed");
 
     return makeResultValueOk (output);
+}
+
+ResultValue<String> runCliGit (const StringArray& arguments)
+{
+    StringArray command;
+    command.add (getGitExecutable());
+    command.addArray (arguments);
+
+    return runCliProcess (command);
 }
 
 //==============================================================================

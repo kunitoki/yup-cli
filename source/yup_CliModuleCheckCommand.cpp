@@ -196,6 +196,19 @@ bool isCliVendorId (const String& text)
     return text.length() >= 2 && text.length() <= 32 && text.containsOnly (lowercaseLettersAndDigits) && ! CharacterFunctions::isDigit (text[0]);
 }
 
+/** A module name is a vendor id, then words of lowercase letters and digits after underscores: 64 characters at most. */
+bool isCliModuleName (const String& text)
+{
+    auto words = StringArray::fromTokens (text, "_", {});
+    const auto vendor = words[0];
+    words.remove (0);
+
+    return text.length() <= 64 && isCliVendorId (vendor) && ! words.isEmpty() && std::all_of (words.begin(), words.end(), [] (const String& word)
+    {
+        return word.isNotEmpty() && word.containsOnly (lowercaseLettersAndDigits);
+    });
+}
+
 bool isCliSpdxExpression (const String& text)
 {
     static const StringArray licenses { "0BSD", "AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "Artistic-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSD-3-Clause-Clear", "BSD-4-Clause", "BSL-1.0", "BlueOak-1.0.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "EPL-2.0", "EUPL-1.2", "FTL", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "IJG", "ISC", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "Libpng", "MIT", "MIT-0", "MPL-2.0", "NCSA", "OFL-1.1", "OpenSSL", "PostgreSQL", "Python-2.0", "Unicode-3.0", "Unlicense", "WTFPL", "X11", "Zlib", "curl", "libpng-2.0" };

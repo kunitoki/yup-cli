@@ -54,6 +54,9 @@ struct CliScopedFolder
 /** Whether git can be run: the executable of the YUP_GIT environment variable, or "git". */
 bool isCliGitAvailable();
 
+/** Runs a program with its arguments and returns what it printed, or what it said when it failed. */
+yup::ResultValue<yup::String> runCliProcess (const yup::StringArray& command);
+
 /** Runs git with the arguments given and returns what it printed, or what it said when it failed. */
 yup::ResultValue<yup::String> runCliGit (const yup::StringArray& arguments);
 
