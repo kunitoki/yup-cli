@@ -29,6 +29,11 @@
       }
     },
     "exclude": { "$ref": "#/$defs/globs" },
+    "set": {
+      "type": "object",
+      "propertyNames": { "pattern": "^(project|app|plugin|custom)\\.[a-z][A-Za-z0-9]*$" },
+      "additionalProperties": { "type": "string" }
+    },
     "replace": {
       "type": "array",
       "items": {

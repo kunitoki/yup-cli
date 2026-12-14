@@ -15,6 +15,11 @@ variants:
 
 exclude: [template.yaml, .github/workflows/template.yml]
 
+set:
+  custom.productName: "{project.name}"
+  app.bundleId: "{project.bundleId}.app"
+  plugin.bundleId: "{project.bundleId}.plugin"
+
 replace:
   - from: YupTemplate
     to: "{project.name}"

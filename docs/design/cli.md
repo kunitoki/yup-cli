@@ -293,6 +293,7 @@ replace:
 | `template` | Format version, `1`. |
 | `variants` | What `--template <name>` selects. Each has a `summary`, and optionally `root` (the folder to copy, the repository root by default), `exclude` (globs not copied), `remove` (manifest sections dropped) and `default`. |
 | `exclude` | Globs never copied, for every variant. |
+| `set` | Values of the new manifest made from others, such as `app.bundleId: "{project.bundleId}.app"`. They are written in order, after the options of `yup new`, and those of a section the variant removes are left out. |
 | `replace` | Literal strings replaced in the text files that were copied. `{section.key}` is a value of the new manifest. |
 
 Since the manifest holds the metadata, creating a project is: copy the variant,

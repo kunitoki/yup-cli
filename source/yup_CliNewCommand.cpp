@@ -107,6 +107,9 @@ struct Template
 
     /** The texts replaced in what is copied, and what replaces each: "{project.name}" is a value of the new manifest. */
     std::vector<std::pair<String, String>> replacements;
+
+    /** The values of the manifest made from others, such as "app.bundleId" from "{project.bundleId}.app". */
+    std::vector<std::pair<String, String>> derived;
 };
 
 CliOutcome<Template> readTemplate (const File& folder, const String& wantedVariant, const String& where)
@@ -147,8 +150,12 @@ CliOutcome<Template> readTemplate (const File& folder, const String& wantedVaria
     result.source = variant["root"].toString().isNotEmpty() ? folder.getChildFile (variant["root"].toString()) : folder;
     result.excluded = toStrings (root["exclude"]);
     result.excluded.addArray (toStrings (variant["exclude"]));
-    result.excluded.addArray ({ "template.yaml", "yup.lock", ".git", ".yup", "build" });
+    result.excluded.addArray ({ "template.yaml", "yup.lock", ".git", ".yup", "build", "*.DS_Store", "*Thumbs.db" });
     result.removedSections = toStrings (variant["remove"]);
+
+    if (const auto* derived = root["set"].getDynamicObject())
+        for (const auto& value : derived->getProperties())
+            result.derived.push_back ({ value.name.toString(), value.value.toString() });
 
     if (const auto* replacements = root["replace"].getArray())
         for (const auto& replacement : *replacements)
@@ -371,6 +378,20 @@ CliResult runNew (const CliContext& context)
     for (const auto& section : chosen.value->removedSections)
         if (editor.contains ({ section.toRawUTF8() }))
             editor.remove ({ section.toRawUTF8() });
+
+    // What the template makes from the values of the project: each one sees the ones before it
+    for (const auto& [key, pattern] : chosen.value->derived)
+    {
+        const auto section = key.upToFirstOccurrenceOf (".", false, false);
+        const auto name = key.fromFirstOccurrenceOf (".", false, false);
+        auto value = pattern;
+
+        if (name.isEmpty() || ! editor.contains ({ section.toRawUTF8() }) || ! expandPlaceholders (value, YAML::parse (editor.toString())))
+            continue;
+
+        if (const auto changed = editor.set ({ section.toRawUTF8(), name.toRawUTF8() }, quote (value)); changed.failed())
+            return CliResult::fail (CliErrorCode::manifestInvalid, "the yup.yaml of the template can't be filled in: " + changed.getErrorMessage());
+    }
 
     const auto manifestText = editor.toString();
 

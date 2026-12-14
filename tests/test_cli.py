@@ -1275,6 +1275,12 @@ variants:
 
 exclude: [.github/workflows/template.yml]
 
+set:
+  app.name: "{project.name} Application"
+  plugin.name: "{project.name} Plugin"
+  plugin.label: "{plugin.name} by {project.company}"
+  plugin.missing: "{custom.missing}"
+
 replace:
   - from: YupTemplate
     to: "{project.name}"
@@ -1313,6 +1319,8 @@ dependencies:
         self.write(f"{folder}/source/app/main.cpp", "// YupTemplate\n")
         self.write(f"{folder}/source/plugin/plugin.cpp", "// YupTemplate\n")
         self.write(f"{folder}/notes/readme.txt", "notes\n")
+        self.write(f"{folder}/notes/.DS_Store", "left by the desktop")
+        self.write(f"{folder}/.DS_Store", "left by the desktop")
         self.write(f"{folder}/build/junk.txt", "junk\n")
         self.write(f"{folder}/.github/workflows/template.yml", "name: template\n")
         self.write(f"{folder}/.github/workflows/build.yml", "name: YupTemplate\n")
@@ -1346,6 +1354,11 @@ dependencies:
         manifest = (demo / "yup.yaml").read_text(encoding="utf-8")
         self.assertIn('# What the project is\nproject:\n  name: Demo\n  version: 0.1.0\n  company: "My Company"\n', manifest)
         self.assertIn("bundleId: com.mycompany.demo\n", manifest)
+
+        # What the template makes from those values, in its order
+        self.assertIn('app:\n  name: "Demo Application"\n', manifest)
+        self.assertIn('plugin:\n  code: Tmpl\n  name: "Demo Plugin"\n  label: "Demo Plugin by My Company"\n', manifest)
+        self.assertNotIn("missing", manifest)
         self.assertIn('description: "A demo: with a colon"\n', manifest)
 
         lock = json.loads((demo / "yup.lock").read_text(encoding="utf-8"))
@@ -1378,6 +1391,7 @@ dependencies:
         self.assertEqual(self.files(demo), [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
                                             "scripts/build.sh", "source/app/main.cpp", "yup.lock", "yup.yaml"])
         self.assertNotIn("plugin", (demo / "yup.yaml").read_text())
+        self.assertIn('app:\n  name: "Demo Application"\n', (demo / "yup.yaml").read_text())
         self.assertNotIn("plugin", json.loads((demo / "yup.lock").read_text()))
 
     def test_new_tells_agents_how_to_work_on_the_project_unless_the_template_does(self):
