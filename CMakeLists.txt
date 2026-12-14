@@ -30,7 +30,10 @@ set (CMAKE_CXX_SCAN_FOR_MODULES 0)
 option (YUP_CLI_BUILD_TESTS "Build the unit tests of the tool" ON)
 
 # ==== Fetch YUP at a pinned commit (-DFETCHCONTENT_SOURCE_DIR_YUP=<dir> uses a local checkout instead)
-set (YUP_CLI_YUP_COMMIT "9f2b87fa9715abda5520bbac329c097b8fbed924" CACHE STRING "The commit of YUP the tool is built with")
+# Not a cache variable, so that a build folder follows the pin when it moves: -DYUP_CLI_YUP_COMMIT=<commit> overrides it
+if (NOT DEFINED YUP_CLI_YUP_COMMIT)
+    set (YUP_CLI_YUP_COMMIT "7c52220d0efa2969fb239c0d646c07d38d1a0d0d")
+endif()
 
 include (FetchContent)
 

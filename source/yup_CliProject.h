@@ -64,6 +64,22 @@ struct CliFrameworkInfo
 /** Reads a checkout of the framework, failing when the folder is not one. */
 yup::ResultValue<CliFrameworkInfo> readCliFrameworkInfo (const yup::File& folder);
 
+/** A release of the framework: a tag v<version> of its repository. */
+struct CliFrameworkRelease
+{
+    /** The version, the tag that names it and the commit the tag points to. */
+    yup::String version, tag, commit;
+
+    /** The modules it provides: its own and the third-party ones it bundles. */
+    yup::StringArray modules;
+};
+
+/** Lists the releases of a repository of the framework, newest first, with the modules of each.
+
+    Pre-releases are left out. Only the folders of each release are fetched, not its files.
+*/
+yup::ResultValue<std::vector<CliFrameworkRelease>> listCliFrameworkReleases (const yup::String& repository);
+
 //==============================================================================
 /** How a project is synchronised. */
 struct CliSyncOptions

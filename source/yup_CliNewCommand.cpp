@@ -48,18 +48,6 @@ String getTemplateRepository()
     return SystemStats::getEnvironmentVariable ("YUP_TEMPLATE_REPOSITORY", "https://github.com/kunitoki/yup-template.git");
 }
 
-/** A folder that is deleted with what is in it when it goes out of scope, unless it is kept. */
-struct ScopedFolder
-{
-    ~ScopedFolder()
-    {
-        if (folder != File())
-            folder.deleteRecursively();
-    }
-
-    File folder;
-};
-
 StringArray toStrings (const var& value)
 {
     StringArray strings;
@@ -277,7 +265,7 @@ CliResult runNew (const CliContext& context)
     }
 
     // ==== The template: a folder, a repository, or a variant of the templates of YUP
-    ScopedFolder checkout;
+    CliScopedFolder checkout;
     File templateFolder;
     String templateSource;
 
@@ -419,7 +407,7 @@ CliResult runNew (const CliContext& context)
         return CliResult::ok (data, "Would create " + name + " in " + destination.getFullPathName() + " from the template " + chosen.value->variant);
 
     // ==== Create the project. What is created is removed when something fails
-    ScopedFolder created { destination };
+    CliScopedFolder created { destination };
 
     const auto manifest = YAML::parse (manifestText);
     auto wasWritten = destination.createDirectory().wasOk() && destination.getChildFile ("yup.yaml").replaceWithText (manifestText, false, false, "\n");

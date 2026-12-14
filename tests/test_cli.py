@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1471,6 +1472,387 @@ dependencies:
 
         self.assertEqual(self.files(self.root / "taken"), ["file.txt"])
         self.assertFalse((self.root / "Demo").exists())
+
+
+class RegistryTestCase(ProjectTestCase):
+    """A registry with a vendor, a module in a repository of its author and a module hosted in the registry.
+
+    Sources are local repositories that git reaches through https://git.example/, and the releases of
+    the framework are the ones of a local repository: nothing uses the network.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.releases, self.release_commits = self.make_releases()
+        self.market = self.root / "market"
+        self.environment = {
+            "YUP_REPOSITORY": str(self.releases),
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{(self.root / 'sources').as_posix()}/.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://git.example/",
+        }
+
+        self.write("market/registry/vendors/acme.yaml", "name: Acme Audio\nurl: https://acme.example\nowners: [octocat]\n")
+        self.write("market/registry/modules/acme_gain/module.yaml", "name: acme_gain\nsummary: A gain stage\ncategories: [dsp]\nkeywords: [gain]\nrepository: https://git.example/acme_gain\nmaintainers: [mona]\n")
+        self.write("market/registry/modules/acme_gain/README.md", "# Acme gain\n")
+        self.write("market/registry/modules/acme_core/module.yaml", "name: acme_core\nsummary: Shared helpers\ncategories: [utilities]\n")
+        self.write("market/README.md", "A registry\n")
+
+        self.gain_commit, self.gain_hash = self.make_source("acme_gain", "1.2.3", "yup_core acme_core")
+        self.write_version("acme_gain", "1.2.3", self.gain_commit, self.gain_hash, dependencies="  yup_core:\n  acme_core: ^0.9\n")
+
+        self.write_module("market/hosted/acme_core", "acme_core", "0.9.0")
+        self.write_version("acme_core", "0.9.0", None, tree_hash(self.market / "hosted/acme_core"))
+        self.commit(self.market, "the registry")
+
+    def write_module(self, folder, name, version, dependencies="yup_core", license="ISC"):
+        """A module that is ready to publish."""
+        names = "".join(f"  {dependency}:\n" for dependency in dependencies.split())
+        self.write(f"{folder}/{name}.h", declaration(name, "acme", version, dependencies).replace("license:          ISC", f"license:          {license}"))
+        self.write(f"{folder}/{name}.cpp", f'#include "{name}.h"\n')
+        self.write(f"{folder}/LICENSE", "ISC\n")
+        self.write(f"{folder}/yup.yaml", f'manifest: 1\n\nmodule:\n  summary: A module\n  categories: [dsp]\n  platforms: [mac, windows, linux]\n\nyup:\n  version: ">=9.0"\n\ndependencies:\n{names}')
+
+    def make_source(self, name, version, dependencies="yup_core", **options):
+        """Commits a version of a module in the repository of its author, and returns the commit and the tree hash."""
+        repository = self.root / f"sources/{name}.git"
+        self.write_module(f"sources/{name}.git", name, version, dependencies, **options)
+        return self.commit(repository, version), tree_hash(repository)
+
+    def write_version(self, name, version, commit, tree, dependencies="  yup_core:\n", framework=">=9.0", license="ISC", extra=""):
+        source = "  hosted: true\n" if commit is None else f'  git: https://git.example/{name}.git\n  commit: "{commit}"\n  subdir: .\n'
+        self.write(f"market/registry/modules/{name}/versions/{version}.yaml",
+                   f'version: {version}\nsource:\n{source}treeHash: {tree}\nlicense: {license}\nyup: "{framework}"\ndependencies:\n{dependencies}platforms: [mac, windows, linux]\n{extra}')
+
+    def validate(self, *args, exit_code=0, env=None):
+        result = self.run_tool("registry", "validate", "market", "--json", *args, env={**self.environment, **(env or {})})
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def problems(self, *args):
+        document = self.validate(*args, exit_code=12)
+        self.assertEqual(document["error"]["code"], "validation_failed")
+        return document["error"]["details"]["problems"]
+
+
+class RegistryTests(RegistryTestCase):
+    # ==== registry validate: the whole registry
+
+    def test_validate_accepts_a_registry_and_checks_every_source(self):
+        document = self.validate()
+        self.assertEqual(document["command"], "registry validate")
+        self.assertEqual(document["warnings"], [])
+        self.assertEqual(document["data"], {"root": str(self.market), "vendors": 1, "modules": 2, "versions": 2, "verified": ["acme_core 0.9.0", "acme_gain 1.2.3"]})
+
+        result = self.run_tool("-C", "market", "registry", "validate", env=self.environment)
+        self.assertEqual(result.stdout, "The registry is valid: 1 vendor, 2 modules, 2 versions\nChecked the sources of acme_core 0.9.0, acme_gain 1.2.3\n")
+
+    def test_validate_offline_checks_the_files_and_tells_what_it_left_out(self):
+        document = self.validate("--offline", env={"YUP_REPOSITORY": "nowhere"})
+        self.assertEqual(document["data"]["verified"], [])
+        self.assertEqual([warning["code"] for warning in document["warnings"]], ["not_fetched"])
+
+    def test_validate_tells_what_is_wrong_in_the_files(self):
+        self.write("market/registry/vendors/acme.yaml", "name: Acme Audio\nowners: [-octocat]\nwebsite: https://acme.example\n")
+        self.write("market/registry/vendors/yup.yaml", "name: Not YUP\nowners: [octocat]\n")
+        self.write("market/registry/modules/acme_gain/module.yaml", "name: acme_gains\nsummary: A gain stage\ncategories: [loud]\nimages:\n  icon: icon.png\n")
+        self.write("market/registry/modules/other_delay/module.yaml", "name: other_delay\nsummary: A delay\ncategories: [dsp]\n")
+        self.write("market/registry/modules/Acme-Bad/module.yaml", "name: Acme-Bad\nsummary: Bad\ncategories: [dsp]\n")
+        self.write("market/hosted/acme_lost/acme_lost.h", "#pragma once\n")
+        self.write_version("acme_gain", "1.2.4", "0123", "sha256-12", license="MIT License", framework="two", dependencies="  acme_core: ^2.0\n  acme_gain:\n  acme_other: { path: ../other }\n", extra="cmake: tools.cmake\nvendor: acme\n")
+        self.write("market/registry/modules/acme_gain/versions/2.0.0.yaml", (self.market / "registry/modules/acme_gain/versions/1.2.3.yaml").read_text())
+        shutil.rmtree(self.market / "hosted/acme_core")
+
+        problems = self.problems("--offline")
+        version = "registry/modules/acme_gain/versions/1.2.4.yaml: "
+
+        for problem in ("registry/vendors/acme.yaml: website is not a known key",
+                        "registry/vendors/acme.yaml: owners: '-octocat' is not a GitHub login",
+                        "registry/vendors/yup.yaml: the vendor yup is reserved",
+                        "registry/modules/acme_gain/module.yaml: name must be the name of the folder",
+                        "registry/modules/acme_gain/module.yaml: categories: 'loud' is not one of",
+                        "registry/modules/acme_gain/module.yaml: images.icon must be a .png file of images/",
+                        "registry/modules/other_delay/module.yaml: there is no vendor other",
+                        "registry/modules/other_delay: the module has no version",
+                        "registry/modules/Acme-Bad/module.yaml: the name of the folder must be a module name",
+                        "hosted/acme_lost: there is no module acme_lost in registry/modules",
+                        "registry/modules/acme_core/versions/0.9.0.yaml: the sources are hosted, and there is no hosted/acme_core",
+                        "registry/modules/acme_gain/versions/2.0.0.yaml: version must be the name of the file",
+                        version + "vendor is not a known key",
+                        version + "source.commit must be a full commit",
+                        version + "treeHash must be sha256- and 64 lowercase hex digits",
+                        version + "license: 'MIT License' is not an SPDX expression",
+                        version + "yup: 'two' is not a version range",
+                        version + "dependencies.acme_other must be a module of the framework, or of this registry with a range",
+                        version + "example is missing",
+                        version + "dependencies.acme_core: no version of acme_core is in the range ^2.0",
+                        version + "dependencies.acme_gain: a module does not depend on itself"):
+            self.assert_problem(problems, problem)
+
+    def test_validate_checks_the_images_of_a_module(self):
+        def png(size):
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", size, size) + bytes(64)
+
+        module = "name: acme_gain\nsummary: A gain stage\ncategories: [dsp]\nimages:\n  icon: images/icon.png\n  cover: images/cover.jpg\n  screenshots: [images/one.png, images/two.gif]\n"
+        self.write("market/registry/modules/acme_gain/module.yaml", module)
+        images = self.market / "registry/modules/acme_gain/images"
+        images.mkdir()
+        (images / "icon.png").write_bytes(png(128))
+        (images / "cover.jpg").write_bytes(bytes(513 * 1024))
+        (images / "two.gif").write_bytes(b"GIF")
+
+        problems = self.problems("--offline")
+        where = "registry/modules/acme_gain/module.yaml: images."
+        self.assertEqual(sorted(problems), [where + "cover: images/cover.jpg is over 512 KB",
+                                            where + "icon: images/icon.png must be a square PNG of 256 pixels or more",
+                                            where + "screenshots must be a .png or a .jpg file of images/",
+                                            where + "screenshots: images/one.png does not exist"])
+
+        (images / "icon.png").write_bytes(png(256))
+        (images / "cover.jpg").write_bytes(bytes(1024))
+        self.write("market/registry/modules/acme_gain/module.yaml", module.replace("  screenshots: [images/one.png, images/two.gif]\n", ""))
+        self.validate("--offline")
+
+    def test_validate_compares_the_sources_with_their_entries(self):
+        version = "registry/modules/acme_gain/versions/"
+
+        # What the entry says and the source does not
+        self.write_version("acme_gain", "1.2.4", self.gain_commit, "sha256-" + "0" * 64, license="MIT", dependencies="  yup_core:\n  yup_gui:\n")
+        problems = self.problems()
+        self.assertEqual(sorted(problems), [version + "1.2.4.yaml: the source depends on acme_core, yup_core",
+                                            version + "1.2.4.yaml: the source has the license ISC",
+                                            version + "1.2.4.yaml: the source has the tree hash " + self.gain_hash,
+                                            version + "1.2.4.yaml: the source is the version 1.2.3"])
+
+        # A source that is not a module ready to publish, one that is not there, and what the framework lacks
+        source = self.root / "sources/acme_gain.git"
+        self.write_module("sources/acme_gain.git", "acme_gain", "1.2.4", "yup_core yup_missing")
+        (source / "LICENSE").unlink()
+        commit, tree = self.commit(source, "1.2.4"), tree_hash(source)
+        self.write_version("acme_gain", "1.2.4", commit, tree, dependencies="  yup_core: ^9.0\n  yup_missing:\n")
+        self.write_version("acme_gain", "1.2.5", "0" * 40, tree, framework=">=11.0")
+
+        problems = self.problems()
+        self.assert_problem(problems, version + "1.2.4.yaml: the source: the folder has no LICENSE file")
+        self.assert_problem(problems, version + "1.2.4.yaml: dependencies.yup_missing is neither a module of this registry nor of YUP 10.0.0")
+        self.assert_problem(problems, version + "1.2.4.yaml: dependencies.yup_core is a module of YUP: it takes no range")
+        self.assert_problem(problems, version + "1.2.5.yaml: yup: no release of YUP is in the range >=11.0")
+        self.assert_problem(problems, version + "1.2.5.yaml: the source can't be fetched")
+
+    def test_validate_reserves_the_names_of_the_framework(self):
+        self.write("releases/thirdparty/acme_core/acme_core.h", declaration("acme_core", "acme", "1.0.0", ""))
+        self.commit(self.releases, "10.1.0")
+        self.git(self.releases, "tag", "v10.1.0")
+
+        self.assert_problem(self.problems(), "registry/modules/acme_core/module.yaml: acme_core is a module of YUP 10.1.0: the name is reserved")
+
+    def test_validate_checks_a_hosted_version_as_it_was_published(self):
+        # The sources of a new version replace the ones of the version before it, which stays what it was
+        self.write_module("market/hosted/acme_core", "acme_core", "0.9.1")
+        self.write("market/hosted/acme_core/extra.h", "struct Extra {};\n")
+        self.write_version("acme_core", "0.9.1", None, tree_hash(self.market / "hosted/acme_core"))
+        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+
+        self.commit(self.market, "acme_core 0.9.1")
+        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+
+        self.write("market/hosted/acme_core/extra.h", "struct Changed {};\n")
+        self.commit(self.market, "a change without a version")
+        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+
+    # ==== registry validate: a change
+
+    def branch(self, name="change"):
+        self.git(self.market, "checkout", "--quiet", "-b", name)
+
+    def test_validate_lets_an_owner_publish_a_version_without_approval(self):
+        self.branch()
+        commit, tree = self.make_source("acme_gain", "1.3.0", "yup_core acme_core")
+        self.write_version("acme_gain", "1.3.0", commit, tree, dependencies="  yup_core:\n  acme_core: ^0.9\n")
+
+        # Before and after it is committed, and whatever the case of the login
+        for author in ("octocat", "Mona"):
+            document = self.validate("--base", "main", "--author", author)
+            self.assertEqual(document["data"]["verified"], ["acme_gain 1.3.0"])
+            self.assertEqual(document["data"]["change"], {"base": self.git(self.market, "rev-parse", "main"), "vendors": ["acme"], "newVendors": [], "newModules": [],
+                                                           "newVersions": [{"module": "acme_gain", "version": "1.3.0"}], "yanked": [], "outside": [],
+                                                           "needsMaintainer": False, "reasons": []})
+            self.commit(self.market, "acme_gain 1.3.0") if author == "octocat" else None
+
+        document = self.validate("--base", "main", "--author", "stranger")
+        self.assertEqual(document["data"]["change"]["reasons"], ["stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
+        self.assertTrue(document["data"]["change"]["needsMaintainer"])
+
+        text = self.run_tool("registry", "validate", "market", "--base", "main", "--author", "octocat", env=self.environment).stdout
+        self.assertTrue(text.endswith("Checked the sources of acme_gain 1.3.0\nThe change needs no approval of a maintainer\n"), text)
+
+    def test_validate_never_lets_a_published_version_change(self):
+        self.branch()
+        path = self.market / "registry/modules/acme_gain/versions/1.2.3.yaml"
+        published = path.read_text()
+
+        path.write_text(published + "yanked: It crashes\n")
+        document = self.validate("--base", "main", "--author", "mona")
+        self.assertEqual(document["data"]["change"]["yanked"], [{"module": "acme_gain", "version": "1.2.3"}])
+        self.assertEqual((document["data"]["verified"], document["data"]["change"]["needsMaintainer"]), ([], False))
+
+        path.write_text(published.replace("license: ISC", "license: MIT"))
+        self.assert_problem(self.problems("--base", "main"), "registry/modules/acme_gain/versions/1.2.3.yaml: a published version never changes, except for yanked")
+
+        path.unlink()
+        (self.market / "registry/modules/acme_core/module.yaml").unlink()
+        problems = self.problems("--base", "main", "--offline")
+        self.assert_problem(problems, "registry/modules/acme_gain/versions/1.2.3.yaml: a published version is never removed")
+        self.assert_problem(problems, "registry/modules/acme_core/module.yaml: a module is never removed")
+
+    def test_validate_asks_a_maintainer_for_what_is_new_to_the_registry(self):
+        self.branch()
+        self.write("market/registry/vendors/acme.yaml", "name: Acme Audio\nurl: https://acme.example\nowners: [octocat, stranger]\n")
+        self.write("market/registry/modules/acme_delay/module.yaml", "name: acme_delay\nsummary: A delay\ncategories: [dsp]\n")
+        self.write("market/.github/workflows/build.yml", "name: build\n")
+        self.write_module("market/hosted/acme_delay", "acme_delay", "1.0.0")
+        self.write("market/hosted/acme_delay/cmake/acme_delay.cmake", "include_guard (GLOBAL)\n")
+        self.write("market/hosted/acme_delay/example/CMakeLists.txt", "project (example)\n")
+        with (self.market / "hosted/acme_delay/yup.yaml").open("a") as manifest:
+            manifest.write("")
+        manifest = (self.market / "hosted/acme_delay/yup.yaml").read_text().replace("  platforms: [mac, windows, linux]\n", "  platforms: [mac, windows, linux]\n  cmake: cmake/acme_delay.cmake\n  example: example\n")
+        self.write("market/hosted/acme_delay/yup.yaml", manifest)
+        self.write_version("acme_delay", "1.0.0", None, tree_hash(self.market / "hosted/acme_delay"), extra="cmake: cmake/acme_delay.cmake\nexample: example\n")
+
+        change = self.validate("--base", "main", "--author", "stranger")["data"]["change"]
+        self.assertEqual((change["newModules"], change["outside"], change["needsMaintainer"]), (["acme_delay"], [".github/workflows/build.yml"], True))
+        self.assertEqual(change["reasons"], ["the owners of acme change",
+                                             "a new module: acme_delay",
+                                             "the first version of acme_delay with CMake code",
+                                             "changes outside registry/ and hosted/: .github/workflows/build.yml",
+                                             "stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
+
+    def test_validate_keeps_a_change_inside_one_vendor(self):
+        self.branch()
+        self.write("market/registry/vendors/other.yaml", "name: Other\nowners: [stranger]\n")
+        self.write("market/registry/modules/acme_gain/README.md", "# Taken over\n")
+
+        problems = self.problems("--base", "main", "--author", "stranger", "--offline")
+        self.assertEqual(problems, ["the change touches the entries of more than one vendor: acme, other"])
+
+        self.git(self.market, "checkout", "--quiet", "--", "registry/modules/acme_gain/README.md")
+        change = self.validate("--base", "main", "--author", "stranger", "--offline")["data"]["change"]
+        self.assertEqual((change["newVendors"], change["reasons"][0]), (["other"], "a new vendor: other"))
+
+    def test_validate_refuses_what_makes_no_sense(self):
+        self.assertEqual(self.validate("--author", "octocat", exit_code=2)["error"]["code"], "usage")
+        self.assertEqual(self.validate("--base", exit_code=2)["error"]["code"], "usage")
+        self.assertEqual(self.validate("--base", "nowhere", exit_code=10)["error"]["code"], "not_found")
+        self.assertEqual(self.run_json("registry", "validate", "missing", exit_code=10)["error"]["code"], "not_found")
+        self.assert_problem(self.run_json("registry", "validate", "framework", exit_code=12)["error"]["details"]["problems"], "is not a registry")
+
+
+class IndexTests(RegistryTestCase):
+    SCHEMAS = {name: load_schema(f"index-{name}-v1") for name in ("config", "modules", "module", "yup")}
+
+    def build_index(self, *args, exit_code=0, repository=("--repository", "https://git.example/market.git")):
+        result = self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--json", *repository, *args, env=self.environment)
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        document = json.loads(result.stdout)
+        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        return document
+
+    def read(self, path, schema):
+        document = json.loads((self.root / "site/index/v1" / path).read_text(encoding="utf-8"))
+        self.assertEqual([error.message for error in self.SCHEMAS[schema].iter_errors(document)], [], path)
+        return document
+
+    def test_build_index_writes_what_the_tool_and_the_website_read(self):
+        added = self.git(self.market, "rev-parse", "HEAD")
+        today = self.git(self.market, "log", "-1", "--format=%cs")
+
+        document = self.build_index("--website", "https://market.example/")
+        self.assertEqual(document["data"], {"output": str(self.root / "site/index/v1"), "modules": 2, "versions": 2, "releases": 3})
+
+        config = self.read("config.json", "config")
+        self.assertEqual({key: config[key] for key in ("index", "name", "repository", "website")},
+                         {"index": 1, "name": "market", "repository": "https://git.example/market.git", "website": "https://market.example/"})
+
+        modules = self.read("modules.json", "modules")["modules"]
+        self.assertEqual(modules[1], {"name": "acme_gain", "vendor": "acme", "summary": "A gain stage", "categories": ["dsp"], "keywords": ["gain"], "latest": "1.2.3",
+                                      "yup": ">=9.0", "platforms": ["mac", "windows", "linux"], "license": "ISC", "updated": today})
+        self.assertEqual([module["name"] for module in modules], ["acme_core", "acme_gain"])
+
+        gain = self.read("modules/acme_gain.json", "module")
+        self.assertEqual(gain["vendor"], {"id": "acme", "name": "Acme Audio", "url": "https://acme.example"})
+        self.assertEqual((gain["latest"], gain["links"], gain["maintainers"], gain["readme"]), ("1.2.3", {"repository": "https://git.example/acme_gain"}, ["octocat", "mona"], "assets/acme_gain/README.md"))
+        self.assertEqual(gain["versions"], [{"version": "1.2.3", "published": today,
+                                             "source": {"git": "https://git.example/acme_gain.git", "commit": self.gain_commit, "subdir": "."},
+                                             "treeHash": self.gain_hash, "license": "ISC", "yup": ">=9.0", "dependencies": {"yup_core": None, "acme_core": "^0.9"},
+                                             "platforms": {"declared": ["mac", "windows", "linux"], "verified": {}}}])
+        self.assertEqual((self.root / "site/index/v1/assets/acme_gain/README.md").read_text(), "# Acme gain\n")
+
+        # Hosted sources are a folder of the registry, at the commit that published the version
+        core = self.read("modules/acme_core.json", "module")
+        self.assertEqual(core["versions"][0]["source"], {"git": "https://git.example/market.git", "commit": added, "subdir": "hosted/acme_core"})
+
+        framework = self.read("yup.json", "yup")
+        self.assertEqual(framework["repository"], str(self.releases))
+        self.assertEqual([(release["version"], release["tag"], release["commit"]) for release in framework["releases"]],
+                         [(version, f"v{version}", self.release_commits[version]) for version in ("10.0.0", "9.1.0", "9.0.0")])
+        self.assertEqual(framework["releases"][0]["modules"], ["yup_core", "yup_gui", "zlib"])
+
+        text = self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--repository", "https://git.example/market.git", env=self.environment).stdout
+        self.assertEqual(text, f"Wrote the index of 2 modules and 2 versions to {self.root / 'site/index/v1'}\n")
+
+    def test_build_index_keeps_every_version_and_tells_the_latest_that_can_be_used(self):
+        published = self.git(self.market, "rev-parse", "HEAD")
+
+        self.write_module("market/hosted/acme_core", "acme_core", "1.0.0")
+        self.write_version("acme_core", "1.0.0", None, tree_hash(self.market / "hosted/acme_core"), extra="yanked: It crashes\n")
+        self.write_version("acme_core", "1.1.0-beta.1", None, tree_hash(self.market / "hosted/acme_core"))
+        path = self.market / "registry/modules/acme_gain/versions/1.2.3.yaml"
+        path.write_text(path.read_text() + "yanked: Use acme_core\n")
+        self.write("market/registry/modules/acme_gain/module.yaml", "name: acme_gain\nsummary: A gain stage\ncategories: [dsp]\ndeprecated: Use acme_core\n")
+        self.write("market/builds/acme_core/0.9.0.json", json.dumps({"module": "acme_core", "version": "0.9.0", "results": [
+            {"platform": "linux", "yup": "10.0.0", "ok": True, "date": "2026-12-13"},
+            {"platform": "linux", "yup": "9.1.0", "ok": True, "date": "2026-12-13"},
+            {"platform": "mac", "yup": "9.1.0", "ok": True, "date": "2026-12-13"},
+            {"platform": "windows", "yup": "9.1.0", "ok": False, "date": "2026-12-13"}]}))
+        second = self.commit(self.market, "more versions")
+        self.write("site/index/v1/modules/acme_stale.json", "{}")
+        self.write("site/index/v1/config.json", "{}")
+
+        self.assertEqual(self.build_index()["data"]["versions"], 4)
+
+        modules = self.read("modules.json", "modules")["modules"]
+        self.assertEqual([(module["name"], module["latest"]) for module in modules], [("acme_core", "0.9.0")])
+
+        core = self.read("modules/acme_core.json", "module")
+        self.assertEqual([(version["version"], version["source"]["commit"], version.get("yanked")) for version in core["versions"]],
+                         [("1.1.0-beta.1", second, None), ("1.0.0", second, "It crashes"), ("0.9.0", published, None)])
+        self.assertEqual(core["versions"][2]["platforms"]["verified"], {"mac": ["9.1.0"], "linux": ["9.1.0", "10.0.0"]})
+
+        gain = self.read("modules/acme_gain.json", "module")
+        self.assertEqual((gain.get("latest"), gain["deprecated"], gain["versions"][0]["yanked"]), (None, "Use acme_core", "Use acme_core"))
+        self.assertFalse((self.root / "site/index/v1/modules/acme_stale.json").exists())
+
+    def test_build_index_is_built_from_a_registry_that_is_valid_and_committed(self):
+        commit, tree = self.make_source("acme_gain", "1.3.0", "yup_core acme_core")
+        self.write_version("acme_gain", "1.3.0", commit, tree, dependencies="  yup_core:\n  acme_core: ^0.9\n")
+
+        problems = self.build_index(exit_code=12)["error"]["details"]["problems"]
+        self.assertEqual(problems, ["registry/modules/acme_gain/versions/1.3.0.yaml: the version is not committed, and the index is built from the history of the registry"])
+
+        self.write("market/registry/modules/acme_gain/module.yaml", "name: acme_gain\n")
+        self.assert_problem(self.build_index(exit_code=12)["error"]["details"]["problems"], "registry/modules/acme_gain/module.yaml: summary is missing")
+        self.assertFalse((self.root / "site").exists())
+
+    def test_build_index_refuses_what_makes_no_sense(self):
+        self.assertEqual(self.build_index(repository=(), exit_code=2)["error"]["hint"], "--repository <url> tells where the registry is cloned from")
+        self.assertEqual(self.build_index("--offline", exit_code=5)["error"]["code"], "network")
+        self.assertEqual(self.run_json("registry", "build-index", "market", exit_code=2)["error"]["code"], "usage")
+
+        self.write("site/index/v1/notes.txt", "mine\n")
+        self.assertIn("is not empty and is not an index", self.build_index(exit_code=2)["error"]["message"])
+        self.assertEqual((self.root / "site/index/v1/notes.txt").read_text(), "mine\n")
 
 
 if __name__ == "__main__":

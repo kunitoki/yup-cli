@@ -26,6 +26,25 @@
 #include <vector>
 
 //==============================================================================
+/** A folder that is deleted with what is in it when it goes out of scope, unless it is set to no folder before. */
+struct CliScopedFolder
+{
+    ~CliScopedFolder()
+    {
+        if (folder != yup::File())
+            folder.deleteRecursively();
+    }
+
+    /** A folder of the temporary files of the machine that nothing else uses. It is not created. */
+    static yup::File makeTemporary (const yup::String& prefix)
+    {
+        return yup::File::getSpecialLocation (yup::File::tempDirectory).getChildFile (prefix + "_" + yup::Uuid().toString());
+    }
+
+    yup::File folder;
+};
+
+//==============================================================================
 /** Whether git can be run: the executable of the YUP_GIT environment variable, or "git". */
 bool isCliGitAvailable();
 

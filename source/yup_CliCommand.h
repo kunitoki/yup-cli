@@ -103,6 +103,8 @@ CliCommand makeCliListCommand();
 CliCommand makeCliMetadataCommand();
 CliCommand makeCliModuleCheckCommand();
 CliCommand makeCliNewCommand();
+CliCommand makeCliRegistryBuildIndexCommand();
+CliCommand makeCliRegistryValidateCommand();
 CliCommand makeCliRemoveCommand();
 CliCommand makeCliSetCommand();
 CliCommand makeCliSyncCommand();

@@ -44,5 +44,13 @@ struct CliModuleReport
     yup::StringArray problems;
 };
 
+/** Whether a text is a vendor id: two to 32 lowercase letters and digits, starting with a letter. */
+bool isCliVendorId (const yup::String& text);
+
+/** Whether a text is an SPDX license expression made of the open source licenses in common use, such as "MIT" or
+    "Apache-2.0 OR MIT". "LicenseRef-<name>" stands for a license SPDX does not list.
+*/
+bool isCliSpdxExpression (const yup::String& text);
+
 /** Checks that a folder is a module ready to be published: layout, declaration, manifest, license, files and CMake file. */
 CliModuleReport checkCliModule (const yup::File& folder);

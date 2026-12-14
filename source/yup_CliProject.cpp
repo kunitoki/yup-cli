@@ -486,6 +486,65 @@ ResultValue<CliFrameworkInfo> readCliFrameworkInfo (const File& folder)
     return makeResultValueOk (std::move (info));
 }
 
+ResultValue<std::vector<CliFrameworkRelease>> listCliFrameworkReleases (const String& repository)
+{
+    const auto tags = listCliGitTags (repository);
+    if (tags.failed())
+        return makeResultValueFail (tags.getErrorMessage());
+
+    std::vector<CliFrameworkRelease> releases;
+
+    for (const auto& tag : tags.getReference())
+        if (const auto version = tag.name.startsWith ("v") ? CliVersion::parse (tag.name.substring (1)) : std::nullopt; version.has_value() && version->prerelease.isEmpty())
+            releases.push_back ({ version->toString(), tag.name, tag.commit, {} });
+
+    std::sort (releases.begin(), releases.end(), [] (const CliFrameworkRelease& first, const CliFrameworkRelease& second)
+    {
+        return *CliVersion::parse (second.version) < *CliVersion::parse (first.version);
+    });
+
+    // A repository without a checkout, which only gets the folders of each release: listing them needs no file
+    const CliScopedFolder scratch { CliScopedFolder::makeTemporary ("yup_releases") };
+    const auto path = scratch.folder.getFullPathName();
+
+    const auto git = [&path] (std::initializer_list<String> arguments)
+    {
+        StringArray command { "-C" };
+        command.add (path);
+
+        for (const auto& argument : arguments)
+            command.add (argument);
+
+        return runCliGit (command);
+    };
+
+    if (! scratch.folder.createDirectory().wasOk() || git ({ "init", "--quiet" }).failed())
+        return makeResultValueFail ("can't create a repository in " + path);
+
+    for (auto& release : releases)
+    {
+        if (const auto fetched = git ({ "fetch", "--quiet", "--depth", "1", "--filter=blob:none", repository, release.commit }); fetched.failed())
+            return makeResultValueFail (fetched.getErrorMessage());
+
+        const auto files = git ({ "ls-tree", "-r", "--name-only", release.commit, "modules", "thirdparty" });
+        if (files.failed())
+            return makeResultValueFail (files.getErrorMessage());
+
+        // A module is a folder with a header of its name
+        for (const auto& file : StringArray::fromLines (files.getReference()))
+        {
+            const auto parts = StringArray::fromTokens (file, "/", {});
+
+            if (parts.size() == 3 && parts[2] == parts[1] + ".h")
+                release.modules.add (parts[1]);
+        }
+
+        release.modules.sort (false);
+    }
+
+    return makeResultValueOk (std::move (releases));
+}
+
 //==============================================================================
 
 CliOutcome<CliSyncReport> syncCliProject (const File& root, const CliSyncOptions& options)

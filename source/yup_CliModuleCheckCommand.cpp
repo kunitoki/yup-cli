@@ -33,12 +33,6 @@ namespace
 constexpr int64 maxFileSize = 5 * 1024 * 1024;
 constexpr const char* lowercaseLettersAndDigits = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-/** A vendor id is two to 32 lowercase letters and digits, starting with a letter. */
-bool isVendorId (const String& text)
-{
-    return text.length() >= 2 && text.length() <= 32 && text.containsOnly (lowercaseLettersAndDigits) && ! CharacterFunctions::isDigit (text[0]);
-}
-
 void checkDeclaration (const CliModuleDeclaration& declaration, const String& name, StringArray& problems)
 {
     for (const auto* key : { "ID", "vendor", "version", "name", "description", "license" })
@@ -51,11 +45,14 @@ void checkDeclaration (const CliModuleDeclaration& declaration, const String& na
     if (const auto version = declaration.get ("version"); version.isNotEmpty() && ! CliVersion::parse (version).has_value())
         problems.add ("the version " + version + " of the declaration is not MAJOR.MINOR.PATCH");
 
+    if (const auto license = declaration.get ("license"); license.isNotEmpty() && ! isCliSpdxExpression (license))
+        problems.add ("the license " + license + " of the declaration is not an SPDX expression, such as MIT or Apache-2.0 OR MIT");
+
     const auto vendor = declaration.get ("vendor");
     if (vendor.isEmpty())
         return;
 
-    if (! isVendorId (vendor))
+    if (! isCliVendorId (vendor))
         problems.add ("the vendor " + vendor + " must be two to 32 lowercase letters and digits, starting with a letter");
 
     const auto rest = name.substring (vendor.length() + 1);
@@ -193,6 +190,48 @@ String checkFiles (const File& folder, StringArray& problems)
 } // namespace
 
 //==============================================================================
+
+bool isCliVendorId (const String& text)
+{
+    return text.length() >= 2 && text.length() <= 32 && text.containsOnly (lowercaseLettersAndDigits) && ! CharacterFunctions::isDigit (text[0]);
+}
+
+bool isCliSpdxExpression (const String& text)
+{
+    static const StringArray licenses { "0BSD", "AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "Artistic-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSD-3-Clause-Clear", "BSD-4-Clause", "BSL-1.0", "BlueOak-1.0.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "EPL-2.0", "EUPL-1.2", "FTL", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "IJG", "ISC", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "Libpng", "MIT", "MIT-0", "MPL-2.0", "NCSA", "OFL-1.1", "OpenSSL", "PostgreSQL", "Python-2.0", "Unicode-3.0", "Unlicense", "WTFPL", "X11", "Zlib", "curl", "libpng-2.0" };
+
+    auto depth = 0;
+
+    for (const auto character : text)
+    {
+        depth += character == '(' ? 1 : character == ')' ? -1 : 0;
+
+        if (depth < 0)
+            return false;
+    }
+
+    auto tokens = StringArray::fromTokens (text.replaceCharacters ("()", "  "), " ", {});
+    tokens.removeEmptyStrings();
+
+    if (depth != 0 || tokens.size() % 2 == 0)
+        return false;
+
+    for (int i = 0; i < tokens.size(); ++i)
+    {
+        const auto& token = tokens[i];
+        const auto isException = i > 0 && tokens[i - 1] == "WITH";
+        const auto id = token.endsWithChar ('+') ? token.dropLastCharacters (1) : token;
+
+        const auto isValid = i % 2 == 1 ? (token == "AND" || token == "OR" || token == "WITH")
+                           : isException ? token.containsOnly (String (lowercaseLettersAndDigits) + "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-")
+                                         : (licenses.contains (id) || (id.startsWith ("LicenseRef-") && id.length() > 11));
+
+        if (! isValid)
+            return false;
+    }
+
+    return true;
+}
 
 CliModuleReport checkCliModule (const File& folder)
 {

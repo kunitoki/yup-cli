@@ -39,6 +39,8 @@ const std::vector<CliCommand>& getCliCommands()
         makeCliGetCommand(),
         makeCliSetCommand(),
         makeCliModuleCheckCommand(),
+        makeCliRegistryValidateCommand(),
+        makeCliRegistryBuildIndexCommand(),
         makeCliHelpCommand(),
         makeCliVersionCommand()
     };
