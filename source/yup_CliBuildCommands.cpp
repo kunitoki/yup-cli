@@ -210,15 +210,34 @@ std::optional<CliError> configure (const Build& build, const BuildOptions& optio
     }
 
     // A generator that builds one configuration is told which: the one asked for, the one it has, or Debug
+    auto changesConfig = false;
+
     if (! build.isMultiConfig (options.generator))
     {
         const auto cached = build.getCached ("CMAKE_BUILD_TYPE");
-        command.add ("-DCMAKE_BUILD_TYPE=" + (options.config.isNotEmpty() ? options.config : cached.isNotEmpty() ? cached : String ("Debug")));
+        const auto config = options.config.isNotEmpty() ? options.config : cached.isNotEmpty() ? cached : String ("Debug");
+
+        command.add ("-DCMAKE_BUILD_TYPE=" + config);
+        changesConfig = cached.isNotEmpty() && cached != config;
     }
 
     command.addArray (cmakeArguments);
 
-    return runTool (build, command, "CMake could not configure the project");
+    if (const auto error = runTool (build, command, "CMake could not configure the project"))
+        return error;
+
+    // make tells what to build again by times of one second: it would keep what was built a moment ago for the other configuration
+    if (! changesConfig || ! build.getCached ("CMAKE_GENERATOR").contains ("Makefiles"))
+        return std::nullopt;
+
+    StringArray clean;
+    clean.add (getCmake());
+    clean.add ("--build");
+    clean.add (build.folder.getFullPathName());
+    clean.add ("--target");
+    clean.add ("clean");
+
+    return runTool (build, clean, "what was built for the other configuration could not be removed");
 }
 
 /** Configures a project that is not, or that is for another configuration than the one asked for. */

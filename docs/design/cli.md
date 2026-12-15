@@ -240,7 +240,9 @@ never needs them: `cmake` on its own builds it.
 - A lock that is not the one of the manifest stops `configure` with
   `lock_stale`: `yup sync` is what changes a lock.
 - The configuration is `Debug` unless `--config` names another. A generator
-  that builds one configuration is configured again when another is asked for.
+  that builds one configuration is configured again when another is asked for,
+  and with make what was built for the other one is removed: make tells what
+  to build again by times of one second.
 - What CMake, the build tool and CTest print goes to stderr as they run. With
   `--quiet` it is only shown when they fail. A failure of any of them is
   `build_failed`.

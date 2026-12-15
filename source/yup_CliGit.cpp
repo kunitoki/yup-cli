@@ -24,6 +24,11 @@
 #include <cstdio>
 #include <initializer_list>
 
+#if YUP_WINDOWS
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 using namespace yup;
 
 namespace
@@ -33,6 +38,38 @@ String getGitExecutable()
 {
     return SystemStats::getEnvironmentVariable ("YUP_GIT", "git");
 }
+
+/** Writes to a stream the bytes it is given while it lives: on Windows a stream of text would write "\r\n" as "\r\r\n". */
+class ScopedBinaryStream
+{
+public:
+    explicit ScopedBinaryStream (std::FILE* streamToUse)
+        : stream (streamToUse)
+    {
+#if YUP_WINDOWS
+        std::fflush (stream);
+        previousMode = _setmode (_fileno (stream), _O_BINARY);
+#endif
+    }
+
+    ~ScopedBinaryStream()
+    {
+        std::fflush (stream);
+
+#if YUP_WINDOWS
+        if (previousMode != -1)
+            _setmode (_fileno (stream), previousMode);
+#endif
+    }
+
+private:
+    std::FILE* stream;
+#if YUP_WINDOWS
+    int previousMode = -1;
+#endif
+
+    YUP_DECLARE_NON_COPYABLE (ScopedBinaryStream)
+};
 
 StringArray toArguments (std::initializer_list<String> arguments)
 {
@@ -101,6 +138,7 @@ int runCliProcessShown (const StringArray& command, bool toStandardOutput, Strin
         return -1;
 
     auto* destination = toStandardOutput ? stdout : stderr;
+    const ScopedBinaryStream binaryDestination (destination);
     MemoryOutputStream kept;
     char buffer[4096];
 
@@ -125,7 +163,7 @@ int runCliProcessShown (const StringArray& command, bool toStandardOutput, Strin
     process.waitForProcessToFinish (-1);
 
     if (output != nullptr)
-        *output = kept.toString();
+        *output = kept.toString().replace ("\r\n", "\n");
 
     return (int) process.getExitCode();
 }
