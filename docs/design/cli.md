@@ -123,8 +123,8 @@ whether it succeeds or fails. Schema:
 Without `--json`, an error is printed on stderr as `error: <message>`, followed
 by its problems, one per line, and by `hint: <hint>`.
 
-The `data` of each command is documented with the command and printed by
-`yup schema`.
+`yup schema output` prints the schema of this document, and `yup schema` lists
+the schemas of the other formats.
 
 ## Commands
 
@@ -189,6 +189,8 @@ yup graph | dot -Tsvg -o modules.svg
 | `yup info <module>[@<version>]` | Shows a module: versions, framework range, platforms, dependencies, links. |
 | `yup registry validate [<dir>]` | Checks a registry checkout: its files, then the sources of its versions. `--base <ref>` also checks the change since that ref, and `--author <login>` tells whether who makes it owns what it changes. |
 | `yup registry build-index [<dir>] --output <dir>` | Writes the static index of a registry. `--builds <dir>`, `--repository <url>`, `--name <name>`, `--website <url>`. |
+| `yup registry builds [<dir>]` | Lists the builds that have no result: the newest version of each module, on each of its platforms, with the oldest and the newest release of YUP it supports. `--builds <dir>` is where the results are, `--all` lists the builds that have one too. |
+| `yup registry record [<dir>]` | Writes the result of a build in `builds/<name>/<version>.json`: `--module`, `--module-version`, `--platform`, `--yup`, `--result <ok\|failed>`, and `--run <url>`, `--date <date>`, `--builds <dir>`. |
 
 ### Modules
 
@@ -260,11 +262,11 @@ never needs them: `cmake` on its own builds it.
 | --- | --- |
 | `yup help [<command>]` | Usage. With `--json`, the whole command tree, the global options and the exit codes. |
 | `yup version` | The version of the CLI. |
-| `yup schema [<name>]` | Prints a JSON Schema: `manifest`, `lock`, `output`, `template`, or the `data` of a command. |
-| `yup completions <shell>` | Prints a completion script for `bash`, `zsh`, `fish` or `powershell`. |
+| `yup schema [<name>]` | Prints a JSON Schema: `manifest`, `lock`, `output`, `template`, and those of the registry and of the index. Without a name, lists them. |
+| `yup completions <shell>` | Prints a completion script for `bash`, `zsh`, `fish` or `powershell`: the commands, their options, and the names `help`, `schema` and `completions` take. |
 | `yup mcp` | Serves the commands as MCP tools over stdio. |
 | `yup self update` | Replaces the binary with the latest release, after checking its checksum. `--to <version>` takes another release, `--dry-run` tells which. |
-| `yup cache dir`, `yup cache clean` | Shows or empties `YUP_HOME/cache`. |
+| `yup cache dir`, `yup cache clean` | Shows `YUP_HOME/cache` and its size, or removes it: all of it comes back from the network. `--dry-run`. |
 
 ## For agents
 
@@ -272,9 +274,18 @@ never needs them: `cmake` on its own builds it.
   learns the tool without parsing help text.
 - `yup metadata --json` gives the state of a project in one call.
 - `yup mcp` exposes each command as a tool named after it (`yup_add`,
-  `yup_module_check`). The input schema is the options of the command, the result
-  is the JSON document above. Commands that change files say so in their
-  annotations.
+  `yup_module_check`), but `mcp`, `help`, `completions` and `self update`.
+  - A tool takes the options of its command by their names (`dry-run`, `git`),
+    `arguments` for what follows the name of the command, `passedOn` for what
+    follows `--`, and `directory` and `offline` for the global options.
+  - Its result is the JSON document above, as text and as structured content,
+    and it is an error when `ok` is `false`. What CMake, the compiler and the
+    program of `yup run` printed follows as a second text, cut to its last
+    32 KB.
+  - Each call is another process of the tool, so calls share neither a
+    working folder nor an output. A build takes the time it takes: the
+    timeout is the one of the client.
+  - A tool that changes nothing says so in its description.
 - `yup new` writes an `AGENTS.md` in the project that explains this workflow,
   unless the template has its own.
 

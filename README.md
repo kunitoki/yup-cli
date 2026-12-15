@@ -44,6 +44,26 @@ against the checksums of the release and put it in `~/.yup/bin`.
 `YUP_VERSION` takes another release and `YUP_INSTALL_DIR` another folder.
 `yup self update` moves an installed tool to the latest release.
 
+### Completions and agents
+
+`yup completions <shell>` prints the script that completes the commands and
+their options:
+
+```sh
+eval "$(yup completions bash)"                                 # in ~/.bashrc
+source <(yup completions zsh)                                  # in ~/.zshrc, after compinit
+yup completions fish > ~/.config/fish/completions/yup.fish
+yup completions powershell | Out-String | Invoke-Expression    # in $PROFILE
+```
+
+`yup mcp` serves the commands as tools of the
+[Model Context Protocol](https://modelcontextprotocol.io) on its standard input
+and output: an agent is given the command `yup mcp` as a server, and gets
+`yup_add`, `yup_build`, `yup_metadata` and the others, each answering with the
+JSON document of its command.
+
+## Releasing
+
 The version of the tool is the one of the `VERSION` file, and nowhere else:
 `just bump 0.2.0` changes it. A release is made by committing that file and
 pushing the tag `v<version>`: the `Release` workflow builds the binaries for macOS
@@ -68,7 +88,7 @@ has no module yet:
 | Releases for macOS, Linux and Windows, the install scripts and `self update` | Implemented |
 | Publishing: `module new`, `publish`, `yank` | Implemented; no module was published with them yet |
 | Build wrappers: `configure`, `build`, `run`, `test`, `clean`, `doctor` | Implemented, for the machine they run on |
-| `mcp`, `schema`, shell completions | Next |
+| For programs and shells: `mcp`, `schema`, `completions`, and `cache` | Implemented |
 
 ## Design
 

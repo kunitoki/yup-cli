@@ -58,8 +58,12 @@ include ("${yup_SOURCE_DIR}/cmake/yup.cmake")
 yup_add_module ("${yup_SOURCE_DIR}/thirdparty/zlib" "" "Thirdparty")
 yup_add_module ("${yup_SOURCE_DIR}/modules/yup_core" "" "Modules")
 yup_add_module ("${yup_SOURCE_DIR}/modules/yup_yaml" "" "Modules")
+yup_add_module ("${yup_SOURCE_DIR}/modules/yup_events" "" "Modules")
+yup_add_module ("${yup_SOURCE_DIR}/modules/yup_ai" "" "Modules")
 add_library (yup::yup_core ALIAS yup_core)
 add_library (yup::yup_yaml ALIAS yup_yaml)
+add_library (yup::yup_events ALIAS yup_events)
+add_library (yup::yup_ai ALIAS yup_ai)
 
 # ==== Embed the CMake bootstrap the tool writes into projects, as the bytes of its text
 set (bootstrap_file "${CMAKE_CURRENT_LIST_DIR}/cmake/yup_bootstrap.cmake")
@@ -71,6 +75,40 @@ string (REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bootstrap_bytes "${bootstrap
 file (CONFIGURE
     OUTPUT "${generated_dir}/yup_CliBootstrapData.h"
     CONTENT "static const unsigned char yupCliBootstrapData[] = { ${bootstrap_bytes} 0 };\n"
+    @ONLY)
+
+# ==== Embed the schemas `yup schema` prints, each under the name of its file without what all share:
+#      yup-manifest-v1.schema.json is "manifest"
+file (GLOB schema_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/schemas/*.schema.json")
+set (schemas "")
+
+foreach (schema_file ${schema_files})
+    get_filename_component (schema_name "${schema_file}" NAME)
+    string (REGEX REPLACE "^(yup-|cli-)?(.*)-v[0-9]+\\.schema\\.json$" "\\2" schema_name "${schema_name}")
+    list (APPEND schemas "${schema_name}=${schema_file}")
+endforeach()
+
+list (SORT schemas)
+set (schema_arrays "")
+set (schema_entries "")
+set (schema_index 0)
+
+foreach (schema ${schemas})
+    string (REGEX REPLACE "=.*$" "" schema_name "${schema}")
+    string (REGEX REPLACE "^[^=]*=" "" schema_file "${schema}")
+    set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${schema_file}")
+
+    file (READ "${schema_file}" schema_bytes HEX)
+    string (REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," schema_bytes "${schema_bytes}")
+
+    string (APPEND schema_arrays "static const unsigned char yupCliSchemaData${schema_index}[] = { ${schema_bytes} 0 };\n")
+    string (APPEND schema_entries "    { \"${schema_name}\", yupCliSchemaData${schema_index} },\n")
+    math (EXPR schema_index "${schema_index} + 1")
+endforeach()
+
+file (CONFIGURE
+    OUTPUT "${generated_dir}/yup_CliSchemaData.h"
+    CONTENT "${schema_arrays}\nstruct YupCliSchemaData\n{\n    const char* name;\n    const unsigned char* text;\n};\n\nstatic const YupCliSchemaData yupCliSchemas[] = {\n${schema_entries}};\n"
     @ONLY)
 
 # ==== Library: the YUP modules and every source of the tool but its entry point, compiled once.
@@ -92,7 +130,9 @@ yup_standalone_app (
         YUP_CLI_VERSION="${target_version}"
     MODULES
         yup::yup_core
-        yup::yup_yaml)
+        yup::yup_yaml
+        yup::yup_events
+        yup::yup_ai)
 
 source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources} ${headers})
 target_sources (${library_target_name} PRIVATE ${sources} ${headers})

@@ -136,11 +136,30 @@ class Workspace:
         self.servers.append(server)
         return server
 
-    def run_tool(self, *args, env=None, timeout=60):
+    def run_tool(self, *args, env=None, timeout=60, stdin=None):
         environment = {key: value for key, value in os.environ.items() if key not in ("CI", "NO_COLOR") and not key.startswith("YUP_")}
         environment.update({"YUP_HOME": str(self.root / "home"), "YUP_REGISTRY": str(self.root / "empty-index")})
         environment.update(env or {})
-        return subprocess.run([self.binary, *args], cwd=self.root, env=environment, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run([self.binary, *args], cwd=self.root, env=environment, input=stdin, capture_output=True, text=True, timeout=timeout)
+
+    def mcp(self, *requests):
+        """Sends requests to `yup mcp`, each a method with its params, and returns the result of each."""
+        messages = [{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}},
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+        messages += [{"jsonrpc": "2.0", "id": index + 1, "method": method, "params": params} for index, (method, params) in enumerate(requests)]
+
+        result = self.run_tool("mcp", stdin="".join(json.dumps(message) + "\n" for message in messages), timeout=900)
+        assert result.returncode == 0, result.stderr
+
+        # The output holds the answers and nothing else, one per line
+        answers = {answer["id"]: answer for answer in map(json.loads, result.stdout.splitlines())}
+        assert answers[0]["result"]["serverInfo"] == {"name": "yup", "version": (ROOT / "VERSION").read_text().strip()}
+        return [answers[index + 1]["result"] for index in range(len(requests))]
+
+    def call(self, name, **arguments):
+        """Calls a tool of `yup mcp` and returns its result."""
+        return self.mcp(("tools/call", {"name": name, "arguments": arguments}))[0]
 
     def run_json(self, *args, exit_code=0):
         """Runs the tool with --json, checks the document it prints and returns it."""
@@ -1788,6 +1807,79 @@ class TestRegistry(RegistryWorkspace):
         assert self.run_json("registry", "validate", "missing", exit_code=10)["error"]["code"] == "not_found"
         self.assert_problem(self.run_json("registry", "validate", "framework", exit_code=12)["error"]["details"]["problems"], "is not a registry")
 
+    # ==== registry builds and registry record
+
+    def registry(self, *args, exit_code=0):
+        result = self.run_tool("registry", *args, "--json", env=self.environment)
+        assert result.returncode == exit_code, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
+        return document
+
+    def test_builds_lists_what_the_newest_versions_have_no_result_for(self):
+        # A version that is newer but yanked, or a pre-release, is not the one that is built
+        self.write_version("acme_core", "1.0.0", None, tree_hash(self.market / "hosted/acme_core"), extra="yanked: It crashes\n")
+        self.write_version("acme_core", "1.1.0-beta.1", None, tree_hash(self.market / "hosted/acme_core"))
+
+        # Each platform, with the oldest and the newest release of the framework that is supported
+        every = [{"module": module, "version": version, "platform": platform, "yup": framework}
+                 for module, version in (("acme_core", "0.9.0"), ("acme_gain", "1.2.3")) for platform in ("mac", "windows", "linux") for framework in ("9.0.0", "10.0.0")]
+        assert self.registry("builds", "market")["data"] == {"builds": every, "recorded": 0}
+
+        text = self.run_tool("registry", "builds", "market", env=self.environment).stdout
+        assert text.startswith("12 builds to run:\n  acme_core 0.9.0 on mac with YUP 9.0.0\n")
+
+        # A result, whatever it tells, is a build that is not run again
+        record = ["record", "market", "--module", "acme_gain", "--module-version", "1.2.3", "--date", "2026-12-15"]
+        recorded = self.registry(*record, "--platform", "linux", "--yup", "10.0.0", "--result", "failed", "--run", "https://ci.example/runs/7")
+        file = self.market / "builds/acme_gain/1.2.3.json"
+        assert recorded["data"] == {"file": str(file), "result": {"platform": "linux", "yup": "10.0.0", "ok": False, "date": "2026-12-15", "run": "https://ci.example/runs/7"}}
+
+        self.registry(*record, "--platform", "mac", "--yup", "9.0.0", "--result", "ok")
+        assert self.registry("builds", "market")["data"] == {"builds": [build for build in every if build not in (every[6], every[11])], "recorded": 2}
+        assert self.registry("builds", "market", "--all")["data"]["builds"] == every
+        assert self.registry("builds", "market", "--builds", "elsewhere")["data"]["recorded"] == 0
+
+        # A result takes the place of the one of the same platform and release, and the file keeps one order
+        self.registry(*record, "--platform", "linux", "--yup", "10.0.0", "--result", "ok")
+        document = json.loads(file.read_text())
+        assert [error.message for error in load_schema("registry-build-v1").iter_errors(document)] == []
+        assert document == {"module": "acme_gain", "version": "1.2.3", "results": [{"platform": "mac", "yup": "9.0.0", "ok": True, "date": "2026-12-15"},
+                                                                                   {"platform": "linux", "yup": "10.0.0", "ok": True, "date": "2026-12-15"}]}
+
+        # The index tells the platforms that built
+        self.commit(self.market, "results")
+        self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--repository", "https://git.example/market", env=self.environment)
+        assert json.loads((self.root / "site/index/v1/modules/acme_gain.json").read_text())["versions"][0]["platforms"]["verified"] == {"mac": ["9.0.0"], "linux": ["10.0.0"]}
+
+        # Today is the date of a result that is given none
+        today = self.registry("record", "market", "--builds", "elsewhere", "--module", "acme_core", "--module-version", "0.9.0", "--platform", "mac", "--yup", "9.1.0", "--result", "ok")
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", today["data"]["result"]["date"])
+        assert (self.root / "elsewhere/acme_core/0.9.0.json").is_file()
+
+    def test_record_refuses_what_the_registry_does_not_ask_to_build(self):
+        record = ["record", "market", "--module", "acme_gain", "--module-version", "1.2.3", "--platform", "linux", "--yup", "10.0.0", "--result", "ok"]
+
+        def refused(option, value, exit_code=2):
+            changed = list(record)
+            changed[changed.index(option) + 1] = value
+            return self.registry(*changed, exit_code=exit_code)["error"]
+
+        assert refused("--module", "acme_other", exit_code=10)["message"] == "the registry has no acme_other 1.2.3"
+        assert refused("--module-version", "9.9.9", exit_code=10)["code"] == "not_found"
+        assert refused("--platform", "wasm")["hint"] == "its platforms are mac, windows, linux"
+        assert refused("--yup", "8.0.0")["message"] == "acme_gain 1.2.3 does not support YUP 8.0.0"
+        assert refused("--yup", "newest")["code"] == "usage"
+        assert refused("--result", "maybe")["message"] == "--result takes ok or failed"
+        assert self.registry(*record, "--run", "ci.example/7", exit_code=2)["error"]["code"] == "usage"
+        assert self.registry(*record, "--date", "today", exit_code=2)["error"]["code"] == "usage"
+        assert self.registry(*record[:-2], exit_code=2)["error"]["hint"] == "run 'yup help registry record'"
+        assert not (self.market / "builds").exists()
+
+        assert self.registry("builds", "market", "--offline", exit_code=5)["error"]["code"] == "network"
+        self.write("market/registry/vendors/acme.yaml", "name: Acme Audio\n")
+        assert self.registry("builds", "market", exit_code=12)["error"]["code"] == "validation_failed"
+
 
 class TestIndex(RegistryWorkspace):
     SCHEMAS = {name: load_schema(f"index-{name}-v1") for name in ("config", "modules", "module", "yup")}
@@ -2512,6 +2604,30 @@ int main (int argc, char** argv)
         # The arguments of CTest choose the tests
         assert self.tool("test", "--", "-R", "passes")["data"]["build"] == str(self.build)
 
+    def test_the_tools_of_mcp_build_and_run_the_project(self):
+        project = str(self.project)
+        manifest = (self.project / "yup.yaml").read_text()
+
+        # A tool is its command: the same document, with the options and the arguments it is given
+        got = self.call("yup_get", directory=project, arguments=["project.version"])
+        assert got["structuredContent"] == self.tool("get", "project.version")
+        assert json.loads(got["content"][0]["text"]) == got["structuredContent"]
+        assert "isError" not in got or got["isError"] is False
+
+        changed = self.call("yup_set", **{"directory": project, "arguments": ["project.version", "9.9.9"], "dry-run": True})
+        assert changed["structuredContent"]["ok"] is True
+        assert (self.project / "yup.yaml").read_text() == manifest
+
+        # What CMake and the program print follows the document, and what comes after -- is for the program
+        ran = self.call("yup_run", directory=project, passedOn=["--exit", "3"])
+        assert (ran["structuredContent"]["ok"], ran["structuredContent"]["data"]["exitCode"]) == (True, 3)
+        assert "demo 0.3.0 Debug [] <--exit> <3>" in ran["content"][1]["text"]
+
+        failed = self.call("yup_build", directory=project, target="nothing")
+        assert failed["isError"] is True
+        assert failed["structuredContent"]["error"]["code"] == "build_failed"
+        assert "nothing" in failed["content"][1]["text"]
+
     def test_doctor_tells_what_the_machine_has_and_what_it_lacks(self):
         document = self.run_json("doctor")
         checks = {check["name"]: check for check in document["data"]["checks"]}
@@ -2548,6 +2664,156 @@ int main (int argc, char** argv)
         assert result.stdout == "Removed build, .yup\n"
         assert not (self.project / "build").exists() and not (self.project / ".yup").exists()
         assert self.tool("clean", json_output=False).stdout == "There is nothing to remove\n"
+
+
+class TestAgentSurface(Workspace):
+    """What a program learns the tool from, and uses it through: the schemas, the completions of the shells and the tools of `yup mcp`."""
+
+    SHELLS = ("bash", "zsh", "fish", "powershell")
+
+    # What is typed after "yup", the last word being the one to complete, and what completes it
+    COMPLETIONS = [(["ad"], ["add"]),
+                   (["module", ""], ["new", "check"]),
+                   (["-C", "somewhere", "module", "n"], ["new"]),
+                   (["add", "--g"], ["--git", "--group"]),
+                   (["sync", "--lo"], ["--locked"]),
+                   (["cache", "c"], ["clean"]),
+                   (["help", "regi"], ["registry"]),
+                   (["completions", ""], ["bash", "zsh", "fish", "powershell"])]
+
+    def test_schema_prints_the_schemas_of_the_formats(self):
+        files = {re.sub(r"^(yup-|cli-)?(.*)-v1\.schema\.json$", r"\2", file.name): file for file in (ROOT / "schemas").glob("*.schema.json")}
+        assert {"manifest", "lock", "output", "template"} <= set(files)
+
+        listed = self.run_json("schema")["data"]["schemas"]
+        assert [schema["name"] for schema in listed] == sorted(files)
+        assert self.run_tool("schema").stdout.splitlines()[0].split() == ["index-config", "index/v1/config.json"]
+
+        for schema in listed:
+            text = files[schema["name"]].read_text(encoding="utf-8")
+            assert self.run_json("schema", schema["name"])["data"] == {"name": schema["name"], "schema": json.loads(text)}
+            assert self.run_tool("schema", schema["name"]).stdout == text
+            assert schema == {"name": schema["name"], "title": json.loads(text)["title"]}
+
+        error = self.run_json("schema", "nothing", exit_code=10)["error"]
+        assert (error["code"], error["message"]) == ("not_found", "there is no schema named 'nothing'")
+        assert "manifest" in error["hint"]
+        assert self.run_json("schema", "lock", "manifest", exit_code=2)["error"]["code"] == "usage"
+
+    def test_cache_shows_and_empties_what_was_fetched(self):
+        cache = self.root / "home/cache"
+        assert self.run_json("cache", "dir")["data"] == {"dir": str(cache), "exists": False, "size": 0}
+        assert self.run_tool("cache", "clean").stdout == "There is nothing to remove\n"
+
+        self.write("home/cache/git/one/HEAD", "ref\n")
+        self.write("home/cache/index/modules.json", "{}\n")
+        self.write("home/kept.txt", "kept\n")
+        assert self.run_json("cache", "dir")["data"] == {"dir": str(cache), "exists": True, "size": 7}
+        assert self.run_tool("cache", "dir").stdout == f"{cache}\n"
+
+        assert self.run_json("cache", "clean", "--dry-run")["data"] == {"dir": str(cache), "removed": False, "size": 7}
+        assert cache.is_dir()
+
+        assert self.run_tool("cache", "clean").stdout == f"Removed {cache} (7 bytes)\n"
+        assert not cache.exists() and (self.root / "home/kept.txt").exists()
+
+        assert self.run_json("cache", "dir", "extra", exit_code=2)["error"]["code"] == "usage"
+        assert self.run_json("cache", exit_code=2)["error"]["message"] == "unknown command 'cache'"
+
+    def test_completions_tell_every_command_and_option(self):
+        described = self.run_json("help")["data"]
+
+        for shell in self.SHELLS:
+            script = self.run_json("completions", shell)["data"]["script"]
+            assert self.run_tool("completions", shell).stdout == script
+
+            for command in described["commands"]:
+                names = [name for option in command["options"] for name in option["names"]]
+                assert all(word in script for word in command["name"].split()), (shell, command["name"])
+                assert all(name.lstrip("-") in script for name in names), (shell, command["name"])
+
+            assert all(name.lstrip("-") in script for option in described["globalOptions"] for name in option["names"]), shell
+
+        assert self.run_json("completions", exit_code=2)["error"]["message"] == "yup completions takes a shell: bash, zsh, fish, powershell"
+        assert self.run_json("completions", "tcsh", exit_code=2)["error"]["hint"] == "the shells are bash, zsh, fish, powershell"
+
+    def complete(self, shell, driver, suffix):
+        """Runs a shell on a script that loads the completions and prints what completes each case, one per line."""
+        self.write(f"completions.{suffix}", self.run_tool("completions", "powershell" if shell == "pwsh" else shell).stdout)
+        self.write(f"driver.{suffix}", driver)
+
+        options = {"bash": [], "zsh": ["-f"], "fish": ["--no-config"], "pwsh": ["-NoProfile", "-File"]}[shell]
+        result = subprocess.run([shell, *options, f"driver.{suffix}"], cwd=self.root, capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return [line.split() for line in result.stdout.split("\n")[:len(self.COMPLETIONS)]]
+
+    @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="there is no bash")
+    def test_bash_completes(self):
+        cases = "\n".join("complete_words yup " + " ".join(f"'{word}'" for word in words) for words, _ in self.COMPLETIONS)
+        completed = self.complete("bash", "source completions.sh\n"
+                                          'complete_words() { COMP_WORDS=("$@"); COMP_CWORD=$((${#COMP_WORDS[@]} - 1)); COMPREPLY=(); _yup; echo "${COMPREPLY[*]}"; }\n'
+                                          f"{cases}\n", "sh")
+        assert completed == [expected for _, expected in self.COMPLETIONS]
+
+    @pytest.mark.skipif(not shutil.which("zsh"), reason="there is no zsh")
+    def test_zsh_completes(self):
+        # zsh chooses among what it is described by what is typed: the test does it in its place
+        cases = "\n".join("complete_words yup " + " ".join(f"'{word}'" for word in words) for words, _ in self.COMPLETIONS)
+        completed = self.complete("zsh", "autoload -U compinit && compinit -u -d zcompdump\n"
+                                         "source completions.zsh\n"
+                                         '_describe() { local described="${@[-1]}"; print -r -- "${(@P)described%%:*}"; }\n'
+                                         'complete_words() { words=("$@"); CURRENT=${#words}; _yup; }\n'
+                                         f"{cases}\n", "zsh")
+        assert [[name for name in names if name.startswith(words[-1])] for names, (words, _) in zip(completed, self.COMPLETIONS)] == [expected for _, expected in self.COMPLETIONS]
+
+    @pytest.mark.skipif(not shutil.which("fish"), reason="there is no fish")
+    def test_fish_completes(self):
+        cases = "\n".join("complete_line 'yup " + " ".join(words) + "'" for words, _ in self.COMPLETIONS)
+        completed = self.complete("fish", "source completions.fish\n"
+                                          "function complete_line\n"
+                                          "    echo (complete -C $argv[1] | string replace -r '\\t.*' '')\n"
+                                          "end\n"
+                                          f"{cases}\n", "fish")
+
+        # fish lists what completes in the order of the alphabet
+        assert completed == [sorted(expected) for _, expected in self.COMPLETIONS]
+
+    @pytest.mark.skipif(not shutil.which("pwsh"), reason="there is no PowerShell")
+    def test_powershell_completes(self):
+        cases = "\n".join("Complete-Line 'yup " + " ".join(words) + "'" for words, _ in self.COMPLETIONS)
+        completed = self.complete("pwsh", ". ./completions.ps1\n"
+                                          "function Complete-Line($line) {\n"
+                                          "    (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches.CompletionText -join ' '\n"
+                                          "}\n"
+                                          f"{cases}\n", "ps1")
+        assert completed == [expected for _, expected in self.COMPLETIONS]
+
+    def test_mcp_serves_the_commands_as_tools(self):
+        listed, version, missing = self.mcp(("tools/list", {}),
+                                            ("tools/call", {"name": "yup_version", "arguments": {}}),
+                                            ("tools/call", {"name": "yup_metadata", "arguments": {"directory": str(self.root)}}))
+
+        # Every command but the ones about the tool itself, by its name
+        commands = [command["name"] for command in self.run_json("help")["data"]["commands"]]
+        tools = {tool["name"]: tool for tool in listed["tools"]}
+        assert sorted(tools) == sorted("yup_" + re.sub("[ -]", "_", name) for name in commands if name not in ("mcp", "help", "completions", "self update"))
+
+        # It takes the options of the command by their names, what follows its name, and what follows --
+        add = tools["yup_add"]["inputSchema"]["properties"]
+        assert (add["arguments"]["type"], add["git"]["type"], add["dry-run"]["type"], add["directory"]["type"]) == ("array", "string", "boolean", "string")
+        assert "passedOn" in tools["yup_run"]["inputSchema"]["properties"] and "passedOn" not in add
+        assert "arguments" not in tools["yup_list"]["inputSchema"]["properties"]
+        assert tools["yup_list"]["description"].endswith("It changes nothing.")
+        assert not tools["yup_add"]["description"].endswith("It changes nothing.")
+
+        # It answers with the document of the command, as text and as an object
+        assert version["structuredContent"] == self.run_json("version")
+        assert json.loads(version["content"][0]["text"]) == version["structuredContent"]
+        assert missing["isError"] is True
+        assert missing["structuredContent"]["error"]["code"] == "manifest_invalid"
+
+        assert self.run_tool("mcp", "extra").returncode == 2
+        assert self.run_json("mcp", exit_code=2)["error"]["code"] == "usage"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the release of the test is a shell script, which Windows does not run")

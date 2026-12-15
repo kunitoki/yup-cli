@@ -580,19 +580,34 @@ bool writeJson (const File& file, const var& value)
     return file.getParentDirectory().createDirectory().wasOk() && file.replaceWithText (text, false, false, "\n");
 }
 
-/** The framework releases a version was built with successfully on each platform: builds/<name>/<version>.json. */
-var readVerifiedPlatforms (const File& buildsFolder, const String& name, const String& version)
+const StringArray buildPlatforms { "mac", "ios", "windows", "linux", "android", "wasm" };
+
+File getBuildResultsFile (const File& buildsFolder, const String& name, const String& version)
 {
-    DynamicObject::Ptr verified = new DynamicObject();
-    const auto file = buildsFolder.getChildFile (name).getChildFile (version + ".json");
+    return buildsFolder.getChildFile (name).getChildFile (version + ".json");
+}
+
+/** The builds recorded for a version: the results of builds/<name>/<version>.json, or none. */
+Array<var> readBuildResults (const File& buildsFolder, const String& name, const String& version)
+{
+    const auto file = getBuildResultsFile (buildsFolder, name, version);
     const auto document = file.existsAsFile() ? JSON::parse (file) : var();
     const auto* results = document["results"].getArray();
 
-    for (const auto* platform : { "mac", "ios", "windows", "linux", "android", "wasm" })
+    return results != nullptr ? *results : Array<var>();
+}
+
+/** The framework releases a version was built with successfully on each platform. */
+var readVerifiedPlatforms (const File& buildsFolder, const String& name, const String& version)
+{
+    DynamicObject::Ptr verified = new DynamicObject();
+    const auto results = readBuildResults (buildsFolder, name, version);
+
+    for (const auto& platform : buildPlatforms)
     {
         StringArray releases;
 
-        for (const auto& result : results != nullptr ? *results : Array<var>())
+        for (const auto& result : results)
             if (result["platform"].toString() == platform && static_cast<bool> (result["ok"]) && CliVersion::parse (result["yup"].toString()).has_value())
                 releases.addIfNotAlreadyThere (result["yup"].toString());
 
@@ -606,6 +621,210 @@ var readVerifiedPlatforms (const File& buildsFolder, const String& name, const S
     }
 
     return var (verified.get());
+}
+
+/** Takes --builds out of the arguments: the folder of the build results, builds/ of the registry when it is not given. */
+CliOutcome<String> takeBuildsPath (ArgumentList& arguments)
+{
+    if (! arguments.containsOption ("--builds"))
+        return String();
+
+    const auto path = arguments.removeValueForOption ("--builds").value_or (String());
+
+    if (path.isEmpty())
+        return CliError { CliErrorCode::usage, "--builds takes a value", {}, {} };
+
+    return path;
+}
+
+/** Tells the builds the newest version of each module has no result for: on each of its platforms, with the oldest and
+    the newest release of the framework it supports. A new release of the framework is a build that is missing.
+*/
+CliResult runBuilds (const CliContext& context)
+{
+    auto arguments = context.arguments;
+    const auto listsAll = arguments.removeOptionIfFound ("--all");
+    const auto buildsPath = takeBuildsPath (arguments);
+
+    if (buildsPath.failed())
+        return CliResult::fail (*buildsPath.error);
+
+    const auto root = findRegistryRoot (arguments, "registry builds");
+    if (root.failed())
+        return CliResult::fail (*root.error);
+
+    if (context.options.offline || ! isCliGitAvailable())
+        return CliResult::fail (CliErrorCode::network, "the releases of YUP can't be listed without git and the network");
+
+    const auto registry = CliRegistry::read (*root.value);
+    if (! registry.problems.isEmpty())
+        return failWithProblems (registry.problems);
+
+    const auto releases = listCliFrameworkReleases (getCliFrameworkRepository());
+    if (releases.failed())
+        return CliResult::fail (CliErrorCode::network, "can't list the releases of YUP: " + releases.getErrorMessage());
+
+    const auto buildsFolder = buildsPath.value->isNotEmpty() ? File::getCurrentWorkingDirectory().getChildFile (*buildsPath.value) : root.value->getChildFile ("builds");
+
+    Array<var> builds;
+    StringArray lines;
+    int numRecorded = 0;
+
+    for (const auto& entry : registry.modules)
+    {
+        const auto* version = entry.findLatest();
+        const auto range = version != nullptr ? CliVersionRange::parse (version->frameworkRange) : std::nullopt;
+
+        if (! range.has_value())
+            continue;
+
+        // The releases are listed newest first
+        StringArray frameworks;
+
+        for (const auto& release : releases.getReference())
+            if (range->matches (*CliVersion::parse (release.version)))
+                frameworks.add (release.version);
+
+        if (frameworks.size() > 2)
+            frameworks.removeRange (1, frameworks.size() - 2);
+
+        const auto results = readBuildResults (buildsFolder, entry.name, version->version);
+
+        for (const auto& platform : version->platforms)
+        {
+            for (int i = frameworks.size(); --i >= 0;)
+            {
+                const auto isRecorded = std::any_of (results.begin(), results.end(), [&] (const var& result)
+                {
+                    return result["platform"].toString() == platform && result["yup"].toString() == frameworks[i];
+                });
+
+                if (isRecorded && ! listsAll)
+                {
+                    ++numRecorded;
+                    continue;
+                }
+
+                builds.add (makeCliObject ({ { "module", entry.name }, { "version", version->version }, { "platform", platform }, { "yup", frameworks[i] } }));
+                lines.add ("  " + entry.name + " " + version->version + " on " + platform + " with YUP " + frameworks[i]);
+            }
+        }
+    }
+
+    return CliResult::ok (makeCliObject ({ { "builds", builds }, { "recorded", numRecorded } }),
+                          builds.isEmpty() ? String ("Every build has its result")
+                                           : String (builds.size()) + (builds.size() == 1 ? " build to run:\n" : " builds to run:\n") + lines.joinIntoString ("\n"));
+}
+
+/** Writes the result of a build in builds/<name>/<version>.json, in the place of the one of the same platform and release. */
+CliResult runRecord (const CliContext& context)
+{
+    auto arguments = context.arguments;
+    const auto buildsPath = takeBuildsPath (arguments);
+
+    if (buildsPath.failed())
+        return CliResult::fail (*buildsPath.error);
+
+    String name, versionText, platform, framework, outcome, run, date;
+
+    for (const auto& [option, value] : { std::pair { "--module", &name }, std::pair { "--module-version", &versionText }, std::pair { "--platform", &platform }, std::pair { "--yup", &framework }, std::pair { "--result", &outcome }, std::pair { "--run", &run }, std::pair { "--date", &date } })
+    {
+        if (! arguments.containsOption (option))
+            continue;
+
+        *value = arguments.removeValueForOption (option).value_or (String());
+
+        if (value->isEmpty())
+            return CliResult::fail (CliErrorCode::usage, String (option) + " takes a value");
+    }
+
+    if (name.isEmpty() || versionText.isEmpty() || platform.isEmpty() || framework.isEmpty() || outcome.isEmpty())
+        return CliResult::fail (CliErrorCode::usage, "yup registry record needs --module, --module-version, --platform, --yup and --result", "run 'yup help registry record'");
+
+    if (outcome != "ok" && outcome != "failed")
+        return CliResult::fail (CliErrorCode::usage, "--result takes ok or failed");
+
+    if (run.isNotEmpty() && ! run.startsWith ("https://"))
+        return CliResult::fail (CliErrorCode::usage, "--run takes the https:// address of the run that built");
+
+    if (date.isEmpty())
+    {
+        const auto now = static_cast<std::time_t> (Time::getCurrentTime().toMilliseconds() / 1000);
+        char today[16] = {};
+        std::strftime (today, sizeof (today), "%Y-%m-%d", std::gmtime (&now));
+        date = today;
+    }
+
+    if (date.length() != 10 || ! date.containsOnly ("0123456789-"))
+        return CliResult::fail (CliErrorCode::usage, "--date takes a date such as 2026-12-15");
+
+    const auto root = findRegistryRoot (arguments, "registry record");
+    if (root.failed())
+        return CliResult::fail (*root.error);
+
+    const auto registry = CliRegistry::read (*root.value);
+    if (! registry.problems.isEmpty())
+        return failWithProblems (registry.problems);
+
+    // What is recorded is a build this registry asks for: a result is written by a program, from what a run tells
+    const auto* entry = registry.findModule (name);
+    const auto* version = entry != nullptr ? entry->findVersion (versionText) : nullptr;
+
+    if (version == nullptr)
+        return CliResult::fail (CliErrorCode::notFound, "the registry has no " + name + " " + versionText);
+
+    if (! version->platforms.contains (platform))
+        return CliResult::fail (CliErrorCode::usage, name + " " + versionText + " does not support " + platform, "its platforms are " + version->platforms.joinIntoString (", "));
+
+    const auto range = CliVersionRange::parse (version->frameworkRange);
+    const auto release = CliVersion::parse (framework);
+
+    if (! release.has_value() || ! range.has_value() || ! range->matches (*release))
+        return CliResult::fail (CliErrorCode::usage, name + " " + versionText + " does not support YUP " + framework, "it supports " + version->frameworkRange);
+
+    const auto buildsFolder = buildsPath.value->isNotEmpty() ? File::getCurrentWorkingDirectory().getChildFile (*buildsPath.value) : root.value->getChildFile ("builds");
+
+    DynamicObject::Ptr recorded = new DynamicObject();
+    recorded->setProperty ("platform", platform);
+    recorded->setProperty ("yup", framework);
+    recorded->setProperty ("ok", outcome == "ok");
+    recorded->setProperty ("date", date);
+
+    if (run.isNotEmpty())
+        recorded->setProperty ("run", run);
+
+    std::vector<var> results { var (recorded.get()) };
+
+    for (const auto& result : readBuildResults (buildsFolder, name, versionText))
+        if (result["platform"].toString() != platform || result["yup"].toString() != framework)
+            results.push_back (result);
+
+    // In the order of the platforms, then of the releases, so that a file only changes where a result does
+    std::stable_sort (results.begin(), results.end(), [] (const var& first, const var& second)
+    {
+        const auto firstPlatform = buildPlatforms.indexOf (first["platform"].toString());
+        const auto secondPlatform = buildPlatforms.indexOf (second["platform"].toString());
+
+        if (firstPlatform != secondPlatform)
+            return firstPlatform < secondPlatform;
+
+        const auto firstRelease = CliVersion::parse (first["yup"].toString());
+        const auto secondRelease = CliVersion::parse (second["yup"].toString());
+
+        return firstRelease.has_value() && secondRelease.has_value() && *firstRelease < *secondRelease;
+    });
+
+    Array<var> written;
+    for (const auto& result : results)
+        written.add (result);
+
+    const auto file = getBuildResultsFile (buildsFolder, name, versionText);
+
+    if (! writeJson (file, makeCliObject ({ { "module", name }, { "version", versionText }, { "results", written } })))
+        return CliResult::fail (CliErrorCode::internal, "can't write " + file.getFullPathName());
+
+    return CliResult::ok (makeCliObject ({ { "file", file.getFullPathName() }, { "result", var (recorded.get()) } }),
+                          "Recorded that " + name + " " + versionText + (outcome == "ok" ? " builds on " : " does not build on ") + platform + " with YUP " + framework);
 }
 
 CliResult runBuildIndex (const CliContext& context)
@@ -889,6 +1108,28 @@ CliCommand makeCliRegistryBuildIndexCommand()
                { "--name", "<name>", "The name of the registry, the one of its repository otherwise" },
                { "--website", "<url>", "The website of the registry" } },
              runBuildIndex };
+}
+
+CliCommand makeCliRegistryBuildsCommand()
+{
+    return { "registry builds", "[<dir>]", "Lists the builds the newest version of each module has no result for: its platforms, with the oldest and the newest YUP it supports",
+             { { "--builds", "<dir>", "The folder of the build results, builds/ of the registry otherwise" },
+               { "--all", "", "List the builds that have a result too" } },
+             runBuilds };
+}
+
+CliCommand makeCliRegistryRecordCommand()
+{
+    return { "registry record", "[<dir>]", "Writes the result of a build of a version in the build results of a registry",
+             { { "--builds", "<dir>", "The folder of the build results, builds/ of the registry otherwise" },
+               { "--module", "<name>", "The module that was built" },
+               { "--module-version", "<version>", "Its version" },
+               { "--platform", "<name>", "The platform it was built on" },
+               { "--yup", "<version>", "The release of YUP it was built with" },
+               { "--result", "<ok|failed>", "Whether it built" },
+               { "--run", "<url>", "The run that built it" },
+               { "--date", "<date>", "The day it was built, today otherwise" } },
+             runRecord };
 }
 
 CliCommand makeCliRegistryValidateCommand()

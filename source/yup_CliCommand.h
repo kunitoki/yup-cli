@@ -94,6 +94,9 @@ const CliCommand* findCliCommand (const yup::String& name);
 /** The global options, as `yup help` lists them. */
 const std::vector<CliOption>& getCliGlobalOptions();
 
+/** The names `yup schema` takes. */
+yup::StringArray getCliSchemaNames();
+
 //==============================================================================
 CliCommand makeCliAddCommand();
 CliCommand makeCliBuildCommand();
@@ -118,6 +121,8 @@ CliCommand makeCliSearchCommand();
 CliCommand makeCliSelfUpdateCommand();
 CliCommand makeCliWhyCommand();
 CliCommand makeCliRegistryBuildIndexCommand();
+CliCommand makeCliRegistryBuildsCommand();
+CliCommand makeCliRegistryRecordCommand();
 CliCommand makeCliRegistryValidateCommand();
 CliCommand makeCliRemoveCommand();
 CliCommand makeCliSetCommand();
@@ -126,3 +131,8 @@ CliCommand makeCliTreeCommand();
 CliCommand makeCliGraphCommand();
 CliCommand makeCliUpdateCommand();
 CliCommand makeCliVersionCommand();
+CliCommand makeCliSchemaCommand();
+CliCommand makeCliCompletionsCommand();
+CliCommand makeCliMcpCommand();
+CliCommand makeCliCacheDirCommand();
+CliCommand makeCliCacheCleanCommand();

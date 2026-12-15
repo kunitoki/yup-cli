@@ -232,10 +232,14 @@ that do not match them.
    the default branch asks for the checks above and for the approval of a code
    owner on the last push. The summary of the checks lists what to read, with a
    link to what changed in the sources since the version before.
-4. On `main`: build results are written to the branch `builds`, the index and
-   the website are built and deployed.
-5. On a schedule: when the framework has a new release, the latest version of
-   every module is built against it and `builds` is updated.
+4. On `main`: the index and the website are built and deployed.
+5. On `main` and on a schedule: `yup registry builds` lists the builds that
+   have no result, which are the ones of a version that was just published
+   and the ones a new release of the framework adds: the newest version of
+   each module, on its platforms, with the oldest and the newest release it
+   supports. Each is built, `yup registry record` writes how it ended to the
+   branch `builds`, and the index is deployed again. A build that fails is
+   recorded too, and is not run again by itself.
 
 The checks run the released `yup` binary, verified by its attestation, and
 never code from the pull request. The build step compiles and runs the code of
