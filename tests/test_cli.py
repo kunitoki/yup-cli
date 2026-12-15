@@ -1684,6 +1684,20 @@ class TestRegistry(RegistryWorkspace):
         result = self.run_tool("-C", "market", "registry", "validate", env=self.environment)
         assert result.stdout == "The registry is valid: 1 vendor, 2 modules, 2 versions\nChecked the sources of acme_core 0.9.0, acme_gain 1.2.3\n"
 
+    def test_validate_takes_a_module_that_has_the_name_of_its_vendor(self):
+        self.write("market/registry/modules/acme/module.yaml", "name: acme\nsummary: Everything of Acme\ncategories: [utilities]\n")
+        self.write_module("market/hosted/acme", "acme", "1.0.0")
+        self.write_version("acme", "1.0.0", None, tree_hash(self.market / "hosted/acme"))
+        self.commit(self.market, "a module named as its vendor")
+
+        document = self.validate()
+        assert (document["data"]["vendors"], document["data"]["modules"]) == (1, 3)
+        assert "acme 1.0.0" in document["data"]["verified"]
+
+        # The vendor of a module is what comes before its first underscore, or all of its name
+        self.write("market/registry/modules/other/module.yaml", "name: other\nsummary: Of nobody\ncategories: [utilities]\n")
+        assert any("there is no vendor other" in problem for problem in self.problems("--offline"))
+
     def test_validate_offline_checks_the_files_and_tells_what_it_left_out(self):
         document = self.validate("--offline", env={"YUP_REPOSITORY": "nowhere"})
         assert document["data"]["verified"] == []
@@ -2411,7 +2425,12 @@ class TestAuthoring(RegistryWorkspace):
         assert not (self.root / "modules/acme_reverb/LICENSE").exists()
         assert self.tool("module", "check", "modules/acme_reverb", exit_code=12)["error"]["details"]["problems"] == ["the folder has no LICENSE file"]
 
-        for arguments in (["acme_filter"], ["Filter"], ["acme"], ["acme_delay", "--license", "Proprietary"], ["acme_delay", "--yup", "two"], []):
+        # A module can have the name of its vendor, alone
+        self.tool("module", "new", "acme", "--holder", "Acme Audio")
+        assert (self.root / "acme/acme.h").is_file()
+        assert self.tool("module", "check", "acme")["data"]["vendor"] == "acme"
+
+        for arguments in (["acme_filter"], ["Filter"], ["acme_"], ["acme_delay", "--license", "Proprietary"], ["acme_delay", "--yup", "two"], []):
             assert self.tool("module", "new", *arguments, exit_code=2)["error"]["code"] == "usage", arguments
 
     # ==== publish, in a checkout of the registry

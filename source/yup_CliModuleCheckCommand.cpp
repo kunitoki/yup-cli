@@ -56,10 +56,10 @@ void checkDeclaration (const CliModuleDeclaration& declaration, const String& na
         problems.add ("the vendor " + vendor + " must be two to 32 lowercase letters and digits, starting with a letter");
 
     const auto rest = name.substring (vendor.length() + 1);
-    const auto isNamedAfterVendor = name.startsWith (vendor + "_") && rest.isNotEmpty() && rest.containsOnly (String (lowercaseLettersAndDigits) + "_");
+    const auto isNamedAfterVendor = name == vendor || (name.startsWith (vendor + "_") && rest.isNotEmpty() && rest.containsOnly (String (lowercaseLettersAndDigits) + "_"));
 
     if (! isNamedAfterVendor || name.length() > 64)
-        problems.add ("the name must be the vendor, an underscore and lowercase letters, digits or underscores: " + vendor + "_...");
+        problems.add ("the name must be the vendor, alone or with an underscore and lowercase letters, digits or underscores: " + vendor + " or " + vendor + "_...");
 }
 
 /** The CMake file of a module only defines what is named after the module, and is included once. */
@@ -196,14 +196,14 @@ bool isCliVendorId (const String& text)
     return text.length() >= 2 && text.length() <= 32 && text.containsOnly (lowercaseLettersAndDigits) && ! CharacterFunctions::isDigit (text[0]);
 }
 
-/** A module name is a vendor id, then words of lowercase letters and digits after underscores: 64 characters at most. */
+/** A module name is a vendor id, alone or with words of lowercase letters and digits after underscores: 64 characters at most. */
 bool isCliModuleName (const String& text)
 {
     auto words = StringArray::fromTokens (text, "_", {});
     const auto vendor = words[0];
     words.remove (0);
 
-    return text.length() <= 64 && isCliVendorId (vendor) && ! words.isEmpty() && std::all_of (words.begin(), words.end(), [] (const String& word)
+    return text.length() <= 64 && isCliVendorId (vendor) && std::all_of (words.begin(), words.end(), [] (const String& word)
     {
         return word.isNotEmpty() && word.containsOnly (lowercaseLettersAndDigits);
     });

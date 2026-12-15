@@ -151,7 +151,7 @@ CliRegistryModule readModule (const File& folder, StringArray& problems)
     entry.hasReadme = folder.getChildFile ("README.md").existsAsFile();
 
     if (! isCliModuleName (entry.name))
-        problems.add ("the name of the folder must be a module name: the vendor id, then words of lowercase letters and digits after underscores");
+        problems.add ("the name of the folder must be a module name: the vendor id, alone or with words of lowercase letters and digits after underscores");
 
     const auto file = folder.getChildFile ("module.yaml");
 
@@ -374,7 +374,7 @@ CliRegistry CliRegistry::read (const File& root)
         auto entry = readModule (folder, found);
 
         if (registry.findVendor (entry.vendor) == nullptr)
-            found.add ("there is no vendor " + entry.vendor + ": registry/vendors/" + entry.vendor + ".yaml claims the names starting with " + entry.vendor + "_");
+            found.add ("there is no vendor " + entry.vendor + ": registry/vendors/" + entry.vendor + ".yaml claims the name " + entry.vendor + " and the names starting with " + entry.vendor + "_");
 
         report (folder.getChildFile ("module.yaml"), found);
 

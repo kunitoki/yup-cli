@@ -6,7 +6,7 @@
   "required": ["name", "summary", "categories"],
   "additionalProperties": false,
   "properties": {
-    "name": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]{1,31}(_[a-z0-9]+)+$" },
+    "name": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]{1,31}(_[a-z0-9]+)*$" },
     "summary": { "type": "string", "minLength": 1, "maxLength": 120 },
     "categories": {
       "type": "array",

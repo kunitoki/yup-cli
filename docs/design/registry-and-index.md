@@ -37,10 +37,11 @@ builds/<name>/<version>.json
 ### Names
 
 - A vendor id is `[a-z][a-z0-9]{1,31}`.
-- A module name is the vendor id, an underscore and the rest:
-  `acme_knobs`. Lowercase letters, digits and underscores, at most 64
-  characters. The prefix makes target names unique and tells who publishes a
-  module.
+- A module name is the vendor id, alone or with an underscore and the rest:
+  `acme` or `acme_knobs`. Lowercase letters, digits and underscores, at most 64
+  characters. The vendor id makes target names unique and tells who publishes a
+  module. A library published as a module can be a vendor of its own, named
+  after it: `bullet3`.
 - The vendor `yup` is reserved, and so is every name a release of the framework
   provides (`yup_gui`, `zlib`, `libpng`, ...).
 - The `vendor` of a module declaration is its vendor id, so that the module is

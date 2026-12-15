@@ -47,7 +47,7 @@ struct CliModuleReport
 /** Whether a text is a vendor id: two to 32 lowercase letters and digits, starting with a letter. */
 bool isCliVendorId (const yup::String& text);
 
-/** Whether a text is a module name: a vendor id, then words of lowercase letters and digits after underscores, 64 characters at most. */
+/** Whether a text is a module name: a vendor id, alone or with words of lowercase letters and digits after underscores, 64 characters at most. */
 bool isCliModuleName (const yup::String& text);
 
 /** Whether a text is an SPDX license expression made of the open source licenses in common use, such as "MIT" or

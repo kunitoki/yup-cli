@@ -579,7 +579,7 @@ CliResult runModuleNew (const CliContext& context)
     const auto vendor = name.upToFirstOccurrenceOf ("_", false, false);
 
     if (! isCliModuleName (name))
-        return CliResult::fail (CliErrorCode::usage, "'" + name + "' is not the name of a module", "a name is a vendor id, an underscore and lowercase words: acme_knobs");
+        return CliResult::fail (CliErrorCode::usage, "'" + name + "' is not the name of a module", "a name is a vendor id, alone or with an underscore and lowercase words: acme or acme_knobs");
 
     if (! isCliSpdxExpression (license) || ! CliVersionRange::parse (framework).has_value())
         return CliResult::fail (CliErrorCode::usage, "--license takes an SPDX expression such as MIT, and --yup a range of versions such as \">=2.0\"");
