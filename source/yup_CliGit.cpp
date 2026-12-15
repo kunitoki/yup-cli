@@ -21,6 +21,7 @@
 
 #include "yup_CliGit.h"
 
+#include <cstdio>
 #include <initializer_list>
 
 using namespace yup;
@@ -90,6 +91,43 @@ ResultValue<String> runCliProcess (const StringArray& command)
         return makeResultValueFail (output.trim().isNotEmpty() ? output.trim() : command.joinIntoString (" ") + " failed");
 
     return makeResultValueOk (output);
+}
+
+int runCliProcessShown (const StringArray& command, bool toStandardOutput, String* output)
+{
+    ChildProcess process;
+
+    if (! process.start (command))
+        return -1;
+
+    auto* destination = toStandardOutput ? stdout : stderr;
+    MemoryOutputStream kept;
+    char buffer[4096];
+
+    for (;;)
+    {
+        const auto numRead = process.readProcessOutput (buffer, (int) sizeof (buffer));
+
+        if (numRead <= 0)
+            break;
+
+        if (output != nullptr)
+        {
+            kept.write (buffer, (size_t) numRead);
+        }
+        else
+        {
+            std::fwrite (buffer, 1, (size_t) numRead, destination);
+            std::fflush (destination);
+        }
+    }
+
+    process.waitForProcessToFinish (-1);
+
+    if (output != nullptr)
+        *output = kept.toString();
+
+    return (int) process.getExitCode();
 }
 
 ResultValue<String> runCliGit (const StringArray& arguments)

@@ -3,6 +3,7 @@ yup_source := if yup_path == "" { "" } else { "-DFETCHCONTENT_SOURCE_DIR_YUP=" +
 binary := if os() == "windows" { "build/Release/yup.exe" } else { "build/yup" }
 unit_tests := if os() == "windows" { "build/Release/yup_cli_tests.exe" } else { "build/yup_cli_tests" }
 yup_checkout := if yup_path == "" { "build/_deps/yup-src" } else { yup_path }
+pytest := "uv run --with-requirements tests/requirements.txt pytest"
 
 [doc("list available recipes")]
 default:
@@ -16,11 +17,15 @@ build:
 [doc("build the tool, then run its unit tests and its command line tests (FILTER selects unit tests)")]
 test FILTER="*": build
   {{unit_tests}} --gtest_filter={{FILTER}}
-  uv run tests/test_cli.py {{binary}}
+  {{pytest}} tests/test_cli.py --binary {{binary}} -n auto
+
+[doc("build the tool, then run its command line tests with pytest (ARGS: -k new, -x, -n 0, ...)")]
+test_cli *ARGS="-n auto": build
+  {{pytest}} tests/test_cli.py --binary {{binary}} {{ARGS}}
 
 [doc("build the tool, then build and run a real project through the bootstrap it writes (slow: it compiles yup_core)")]
 test_bootstrap: build
-  uv run tests/test_bootstrap.py {{binary}} {{yup_checkout}}
+  {{pytest}} tests/test_bootstrap.py --binary {{binary}} --yup {{yup_checkout}}
 
 [doc("build and run the tool")]
 run *ARGS: build

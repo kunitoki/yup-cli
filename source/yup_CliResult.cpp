@@ -84,7 +84,7 @@ CliResult CliResult::fail (CliError error)
 
 int printCliResult (const CliResult& result, const String& command, bool asJson)
 {
-    const auto exitCode = result.failed() ? (int) result.error->code : 0;
+    const auto exitCode = result.failed() ? (int) result.error->code : result.exitCode;
 
     if (asJson)
     {
@@ -93,7 +93,7 @@ int printCliResult (const CliResult& result, const String& command, bool asJson)
         if (result.failed())
         {
             DynamicObject::Ptr object = new DynamicObject();
-            object->setProperty ("code", exitCodes[exitCode].name);
+            object->setProperty ("code", exitCodes[(size_t) exitCode].name);
             object->setProperty ("exit", exitCode);
             object->setProperty ("message", result.error->message);
 

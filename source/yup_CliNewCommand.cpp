@@ -79,7 +79,8 @@ const char* const agentsText = R"(# AGENTS.md
 - `yup update [<name>...]` moves what the lock pins to the newest the manifest allows. `yup update yup` moves the framework.
 - `yup get <key>` and `yup set <key> <value>` read and write a value, such as `project.version`.
 - `yup list`, `yup tree` and `yup graph` show what the project depends on.
-- Build with CMake, which needs git and not the tool: `cmake -B build`, then `cmake --build build`.
+- `yup build`, `yup run` and `yup test` configure and build with CMake into `build/<platform>`. `yup doctor` tells what the machine lacks.
+- CMake alone builds the project too, with git and without the tool: `cmake -B build`, then `cmake --build build`.
 
 ## For programs
 

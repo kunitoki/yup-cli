@@ -1,12 +1,8 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["jsonschema>=4.20"]
-# ///
 # Copyright (c) 2026 - kunitoki@gmail.com
 # ISC license: https://www.isc.org/licenses/
 """Tests the tool from the outside, as a person or a program runs it.
 
-Run with: uv run tests/test_cli.py /path/to/yup
+Run with: just test, or pytest tests/test_cli.py --binary /path/to/yup
 """
 
 import hashlib
@@ -20,14 +16,12 @@ import struct
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
-import unittest
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
-BINARY = str(Path(sys.argv.pop(1)).resolve())
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -116,35 +110,51 @@ def manifest_hash(file):
     return "sha256-" + hashlib.sha256(file.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-class CliTestCase(unittest.TestCase):
-    def setUp(self):
-        self.folder = tempfile.TemporaryDirectory()
-        self.addCleanup(self.folder.cleanup)
-        self.root = Path(self.folder.name).resolve()
+class Workspace:
+    """A folder of its own for each test, and what runs the tool in it."""
+
+    @pytest.fixture(autouse=True)
+    def workspace(self, tmp_path, binary):
+        self.binary = binary
+        self.root = tmp_path.resolve()
+        self.servers = []
 
         # The registry of the tests has no module, unless a test makes another: the marketplace is never asked
         (self.root / "empty-index").mkdir()
         (self.root / "empty-index/config.json").write_text('{ "index": 1, "name": "empty", "repository": "nowhere", "minimumCli": "0.1.0", "generated": "2026-12-14T00:00:00Z" }\n')
 
-    def run_tool(self, *args, env=None):
+        yield
+
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+
+    def serve(self, handler):
+        """Starts an HTTP server on a free local port, stopped when the test ends, and returns it."""
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.servers.append(server)
+        return server
+
+    def run_tool(self, *args, env=None, timeout=60):
         environment = {key: value for key, value in os.environ.items() if key not in ("CI", "NO_COLOR") and not key.startswith("YUP_")}
         environment.update({"YUP_HOME": str(self.root / "home"), "YUP_REGISTRY": str(self.root / "empty-index")})
         environment.update(env or {})
-        return subprocess.run([BINARY, *args], cwd=self.root, env=environment, capture_output=True, text=True, timeout=60)
+        return subprocess.run([self.binary, *args], cwd=self.root, env=environment, capture_output=True, text=True, timeout=timeout)
 
     def run_json(self, *args, exit_code=0):
         """Runs the tool with --json, checks the document it prints and returns it."""
         result = self.run_tool(*args, "--json")
-        self.assertEqual(result.returncode, exit_code, result.stderr)
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(result.stdout.count("\n"), 1, "one document on one line")
+        assert result.returncode == exit_code, result.stderr
+        assert result.stderr == ""
+        assert result.stdout.count("\n") == 1, "one document on one line"
 
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
-        self.assertEqual(document["ok"], exit_code == 0)
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
+        assert document["ok"] == (exit_code == 0)
 
         if exit_code != 0:
-            self.assertEqual(document["error"]["exit"], exit_code)
+            assert document["error"]["exit"] == exit_code
 
         return document
 
@@ -167,21 +177,21 @@ class CliTestCase(unittest.TestCase):
     def module_problems(self, *args):
         """Runs 'module check' on a module that has problems and returns them."""
         document = self.run_json("module", "check", *(args or ["acme_gain"]), exit_code=12)
-        self.assertEqual(document["command"], "module check")
-        self.assertEqual(document["error"]["code"], "validation_failed")
+        assert document["command"] == "module check"
+        assert document["error"]["code"] == "validation_failed"
 
         problems = document["error"]["details"]["problems"]
-        self.assertIn(f"{len(problems)} problem", document["error"]["message"])
+        assert f"{len(problems)} problem" in document["error"]["message"]
         return problems
 
     def assert_problem(self, problems, text):
-        self.assertTrue(any(text in problem for problem in problems), f"no problem tells '{text}': {problems}")
+        assert any(text in problem for problem in problems), f"no problem tells '{text}': {problems}"
 
     def git(self, folder, *args):
         """Runs git in a folder, whatever the configuration of the machine, and returns what it printed."""
         settings = ["-c", "user.name=yup", "-c", "user.email=yup@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
         result = subprocess.run(["git", "-C", str(folder), *settings, *args], capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        assert result.returncode == 0, result.stderr
         return result.stdout.strip()
 
     def commit(self, folder, message="change"):
@@ -194,79 +204,79 @@ class CliTestCase(unittest.TestCase):
         return self.git(folder, "rev-parse", "HEAD")
 
 
-class CliTests(CliTestCase):
+class TestCli(Workspace):
     # ==== version
 
     def test_version_prints_the_name_and_a_semantic_version(self):
         for args in (["version"], ["--version"], ["-V"]):
             result = self.run_tool(*args)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertRegex(result.stdout, r"^yup \d+\.\d+\.\d+\n$")
-            self.assertEqual(result.stderr, "")
+            assert result.returncode == 0, result.stderr
+            assert re.search(r"^yup \d+\.\d+\.\d+\n$", result.stdout)
+            assert result.stderr == ""
 
     def test_version_is_the_one_of_the_version_file_wherever_the_tool_tells_it(self):
         version = (ROOT / "VERSION").read_text().strip()
-        self.assertEqual(self.run_tool("version").stdout, f"yup {version}\n")
-        self.assertEqual(self.run_json("help")["data"]["version"], version)
+        assert self.run_tool("version").stdout == f"yup {version}\n"
+        assert self.run_json("help")["data"]["version"] == version
 
         # The locks the tool writes tell which version wrote them
         self.write("framework/modules/yup_core/yup_core.h", declaration("yup_core", "yup", "9.1.0", ""))
         self.write("framework/CMakeLists.txt", "project (yup)\n")
         self.write("project/yup.yaml", "manifest: 1\n\nproject:\n  name: Demo\n  version: 3.2.1\n\nyup:\n  path: ../framework\n\ndependencies:\n  yup_core:\n")
-        self.assertEqual(self.run_tool("-C", "project", "sync").returncode, 0)
-        self.assertEqual(json.loads((self.root / "project/yup.lock").read_text())["generator"], f"yup {version}")
+        assert self.run_tool("-C", "project", "sync").returncode == 0
+        assert json.loads((self.root / "project/yup.lock").read_text())["generator"] == f"yup {version}"
 
     def test_version_as_json_tells_the_tool_and_the_framework_it_was_built_with(self):
         document = self.run_json("version")
-        self.assertEqual(document["command"], "version")
-        self.assertRegex(document["data"]["version"], r"^\d+\.\d+\.\d+$")
-        self.assertRegex(document["data"]["yup"], r"^\d+\.\d+\.\d+$")
+        assert document["command"] == "version"
+        assert re.search(r"^\d+\.\d+\.\d+$", document["data"]["version"])
+        assert re.search(r"^\d+\.\d+\.\d+$", document["data"]["yup"])
 
     def test_version_refuses_an_argument(self):
         document = self.run_json("version", "now", exit_code=2)
-        self.assertEqual(document["error"]["code"], "usage")
-        self.assertIn("'now'", document["error"]["message"])
+        assert document["error"]["code"] == "usage"
+        assert "'now'" in document["error"]["message"]
 
     # ==== help
 
     def test_no_arguments_is_the_help(self):
         bare = self.run_tool()
-        self.assertEqual(bare.returncode, 0, bare.stderr)
-        self.assertIn("Usage: yup [options] <command> [arguments]", bare.stdout)
-        self.assertEqual(bare.stdout, self.run_tool("help").stdout)
-        self.assertEqual(bare.stdout, self.run_tool("--help").stdout)
+        assert bare.returncode == 0, bare.stderr
+        assert "Usage: yup [options] <command> [arguments]" in bare.stdout
+        assert bare.stdout == self.run_tool("help").stdout
+        assert bare.stdout == self.run_tool("--help").stdout
 
     def test_help_lists_every_command_and_global_option(self):
         text = self.run_tool("help").stdout
         document = self.run_json("help")
 
         for command in document["data"]["commands"]:
-            self.assertIn(command["usage"].removeprefix("yup "), text)
-            self.assertTrue(command["summary"])
+            assert command["usage"].removeprefix("yup ") in text
+            assert command["summary"]
 
         for option in document["data"]["globalOptions"]:
             for name in option["names"]:
-                self.assertIn(name, text)
+                assert name in text
 
         names = [command["name"] for command in document["data"]["commands"]]
-        self.assertIn("help", names)
-        self.assertIn("version", names)
-        self.assertEqual(len(names), len(set(names)))
+        assert "help" in names
+        assert "version" in names
+        assert len(names) == len(set(names))
 
     def test_help_of_a_command_is_the_same_however_it_is_asked(self):
         asked = self.run_tool("help", "version")
-        self.assertEqual(asked.returncode, 0, asked.stderr)
-        self.assertIn("Usage: yup version", asked.stdout)
-        self.assertEqual(asked.stdout, self.run_tool("version", "--help").stdout)
-        self.assertEqual(asked.stdout, self.run_tool("-h", "version").stdout)
+        assert asked.returncode == 0, asked.stderr
+        assert "Usage: yup version" in asked.stdout
+        assert asked.stdout == self.run_tool("version", "--help").stdout
+        assert asked.stdout == self.run_tool("-h", "version").stdout
 
         document = self.run_json("help", "version")
-        self.assertEqual([command["name"] for command in document["data"]["commands"]], ["version"])
+        assert [command["name"] for command in document["data"]["commands"]] == ["version"]
 
     def test_help_of_an_unknown_command_is_a_usage_error(self):
         document = self.run_json("help", "nothing", exit_code=2)
-        self.assertEqual(document["command"], "help")
-        self.assertEqual(document["error"]["code"], "usage")
+        assert document["command"] == "help"
+        assert document["error"]["code"] == "usage"
 
     def test_exit_codes_are_the_documented_ones(self):
         """The table of docs/design/cli.md and the tool tell the same exit codes."""
@@ -275,62 +285,62 @@ class CliTests(CliTestCase):
         documented[0] = "ok"
 
         told = {entry["code"]: entry["name"] for entry in self.run_json("help")["data"]["exitCodes"]}
-        self.assertEqual(told, documented)
-        self.assertEqual(sorted(told), list(range(13)))
+        assert told == documented
+        assert sorted(told) == list(range(13))
 
     # ==== global options
 
     def test_global_options_are_taken_before_and_after_the_command(self):
         before = self.run_tool("--json", "version")
         after = self.run_tool("version", "--json")
-        self.assertEqual(before.returncode, 0, before.stderr)
-        self.assertEqual(before.stdout, after.stdout)
+        assert before.returncode == 0, before.stderr
+        assert before.stdout == after.stdout
 
         for args in (["--quiet", "version"], ["version", "-v"], ["--no-input", "--offline", "version"], ["--color", "never", "version"], ["version", "--color=always"]):
             result = self.run_tool(*args)
-            self.assertEqual(result.returncode, 0, f"{args}: {result.stderr}")
+            assert result.returncode == 0, f"{args}: {result.stderr}"
 
     def test_color_takes_only_its_three_values(self):
         document = self.run_json("--color", "blue", "version", exit_code=2)
-        self.assertEqual(document["error"]["code"], "usage")
+        assert document["error"]["code"] == "usage"
 
     def test_directory_runs_in_that_folder_or_fails(self):
         (self.root / "project").mkdir()
 
         for args in (["--directory", "project", "version"], ["-C", "project", "version"], ["version", "--directory=project"]):
             result = self.run_tool(*args)
-            self.assertEqual(result.returncode, 0, f"{args}: {result.stderr}")
+            assert result.returncode == 0, f"{args}: {result.stderr}"
 
         document = self.run_json("--directory", "missing", "version", exit_code=2)
-        self.assertIn("'missing'", document["error"]["message"])
+        assert "'missing'" in document["error"]["message"]
 
     # ==== errors
 
     def test_unknown_command_is_a_usage_error_on_stderr(self):
         result = self.run_tool("frobnicate")
-        self.assertEqual(result.returncode, 2)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("error: unknown command 'frobnicate'", result.stderr)
-        self.assertIn("hint: ", result.stderr)
+        assert result.returncode == 2
+        assert result.stdout == ""
+        assert "error: unknown command 'frobnicate'" in result.stderr
+        assert "hint: " in result.stderr
 
     def test_unknown_command_as_json_is_one_document_and_nothing_on_stderr(self):
         document = self.run_json("frobnicate", exit_code=2)
-        self.assertEqual(document["command"], "")
-        self.assertIsNone(document["data"])
-        self.assertEqual(document["error"]["code"], "usage")
-        self.assertTrue(document["error"]["hint"])
+        assert document["command"] == ""
+        assert document["data"] is None
+        assert document["error"]["code"] == "usage"
+        assert document["error"]["hint"]
 
     def test_unknown_option_is_a_usage_error(self):
         for args in (["--frobnicate"], ["version", "--frobnicate"], ["help", "-x"]):
             document = self.run_json(*args, exit_code=2)
-            self.assertEqual(document["error"]["code"], "usage")
-            self.assertIn(args[-1], document["error"]["message"])
+            assert document["error"]["code"] == "usage"
+            assert args[-1] in document["error"]["message"]
 
     def test_environment_does_not_change_what_a_command_prints(self):
         plain = self.run_tool("version", "--json")
         scripted = self.run_tool("version", "--json", env={"CI": "true", "NO_COLOR": "1", "YUP_NO_INPUT": "1", "YUP_OFFLINE": "1"})
-        self.assertEqual(scripted.returncode, 0, scripted.stderr)
-        self.assertEqual(plain.stdout, scripted.stdout)
+        assert scripted.returncode == 0, scripted.stderr
+        assert plain.stdout == scripted.stdout
 
     # ==== module check
 
@@ -338,9 +348,8 @@ class CliTests(CliTestCase):
         folder = self.make_module()
 
         document = self.run_json("module", "check", "acme_gain")
-        self.assertEqual(document["command"], "module check")
-        self.assertEqual(
-            document["data"],
+        assert document["command"] == "module check"
+        assert document["data"] == (
             {
                 "name": "acme_gain",
                 "vendor": "acme",
@@ -349,20 +358,19 @@ class CliTests(CliTestCase):
                 "yup": ">=2.0",
                 "dependencies": ["yup_core"],
                 "treeHash": tree_hash(folder),
-            },
-        )
+            })
 
         text = self.run_tool("module", "check", "acme_gain")
-        self.assertEqual(text.returncode, 0, text.stderr)
-        self.assertIn("acme_gain 1.2.3 is ready to publish", text.stdout)
-        self.assertIn(tree_hash(folder), text.stdout)
+        assert text.returncode == 0, text.stderr
+        assert "acme_gain 1.2.3 is ready to publish" in text.stdout
+        assert tree_hash(folder) in text.stdout
 
     def test_module_check_runs_in_the_folder_of_the_module(self):
         folder = self.make_module()
 
         document = self.run_json("-C", "acme_gain", "module", "check")
-        self.assertEqual(document["data"]["treeHash"], tree_hash(folder))
-        self.assertEqual(document["data"], self.run_json("module", "check", str(folder))["data"])
+        assert document["data"]["treeHash"] == tree_hash(folder)
+        assert document["data"] == self.run_json("module", "check", str(folder))["data"]
 
     def test_module_check_hashes_the_same_whatever_git_and_the_desktop_leave(self):
         folder = self.make_module()
@@ -370,12 +378,12 @@ class CliTests(CliTestCase):
 
         self.write("acme_gain/.DS_Store", "finder")
         self.write("acme_gain/.git/HEAD", "ref: refs/heads/main\n")
-        self.assertEqual(self.run_json("module", "check", "acme_gain")["data"]["treeHash"], clean)
+        assert self.run_json("module", "check", "acme_gain")["data"]["treeHash"] == clean
 
         self.write("acme_gain/dsp/acme_Gain.h", "struct Gain { float value; };\n")
         changed = self.run_json("module", "check", "acme_gain")["data"]["treeHash"]
-        self.assertNotEqual(changed, clean)
-        self.assertEqual(changed, tree_hash(folder))
+        assert changed != clean
+        assert changed == tree_hash(folder)
 
     def test_module_check_tells_what_the_declaration_lacks(self):
         self.make_module(header=MODULE_HEADER.replace("ID:               acme_gain", "ID:               acme_other"))
@@ -433,10 +441,10 @@ class CliTests(CliTestCase):
         (folder / "LICENSE").unlink()
 
         result = self.run_tool("module", "check", "acme_gain")
-        self.assertEqual(result.returncode, 12)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("error: 2 problems in acme_gain\n", result.stderr)
-        self.assertEqual(result.stderr.count("\n  - "), 2)
+        assert result.returncode == 12
+        assert result.stdout == ""
+        assert "error: 2 problems in acme_gain\n" in result.stderr
+        assert result.stderr.count("\n  - ") == 2
 
     def test_module_check_accepts_a_cmake_file_that_follows_the_rules(self):
         manifest = MODULE_MANIFEST.replace("platforms: [mac, windows, linux]", "platforms: [mac, windows, linux]\n  cmake: cmake/acme_gain.cmake\n  example: example")
@@ -466,20 +474,20 @@ class CliTests(CliTestCase):
 
     def test_module_check_needs_a_folder(self):
         document = self.run_json("module", "check", "nowhere", exit_code=10)
-        self.assertEqual(document["error"]["code"], "not_found")
+        assert document["error"]["code"] == "not_found"
 
         self.make_module()
         document = self.run_json("module", "check", "acme_gain", "acme_gain", exit_code=2)
-        self.assertEqual(document["error"]["code"], "usage")
+        assert document["error"]["code"] == "usage"
 
 
-class ProjectTestCase(CliTestCase):
+class ProjectWorkspace(Workspace):
     """Projects with a framework and modules that are folders or local repositories: nothing uses the network."""
 
     PROJECT = "manifest: 1\n\nproject:\n  name: Demo\n  version: 0.3.0\n\nplugin:\n  code: Demo\n  formats: [clap, vst3]\n"
 
-    def setUp(self):
-        super().setUp()
+    @pytest.fixture(autouse=True)
+    def project_workspace(self, workspace):
         self.project = self.root / "project"
         self.framework = self.make_framework("framework", "9.1.0")
 
@@ -505,14 +513,14 @@ class ProjectTestCase(CliTestCase):
 
     def sync(self, *args, exit_code=0, env=None):
         result = self.run_tool("-C", "project", "sync", "--json", *args, env=env)
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def lock(self):
         lock = json.loads((self.project / "yup.lock").read_text(encoding="utf-8"))
-        self.assertEqual([error.message for error in LOCK_SCHEMA.iter_errors(lock)], [])
+        assert [error.message for error in LOCK_SCHEMA.iter_errors(lock)] == []
         return lock
 
     def package(self, name):
@@ -532,7 +540,7 @@ class ProjectTestCase(CliTestCase):
         return repository, commits
 
 
-class ProjectTests(ProjectTestCase):
+class TestProject(ProjectWorkspace):
     # ==== sync
 
     def test_sync_locks_a_framework_and_a_module_that_are_folders(self):
@@ -540,27 +548,25 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest("  yup_gui:\n  acme_gain: { path: ../acme_gain }\n")
 
         document = self.sync()
-        self.assertTrue(document["data"]["lockChanged"])
-        self.assertEqual(document["data"]["framework"], {"source": "path", "version": "9.1.0", "path": "../framework"})
-        self.assertEqual(document["data"]["dependencies"], ["yup_gui", "acme_gain"])
+        assert document["data"]["lockChanged"]
+        assert document["data"]["framework"] == {"source": "path", "version": "9.1.0", "path": "../framework"}
+        assert document["data"]["dependencies"] == ["yup_gui", "acme_gain"]
 
         lock = self.lock()
-        self.assertEqual(lock["manifestHash"], manifest_hash(self.project / "yup.yaml"))
-        self.assertEqual(lock["project"], {"name": "Demo", "version": "0.3.0"})
-        self.assertEqual(lock["plugin"], {"code": "Demo", "formats": ["clap", "vst3"]})
-        self.assertEqual(lock["yup"], {"source": "path", "version": "9.1.0", "path": "../framework"})
-        self.assertEqual(lock["dependencies"], ["yup_gui", "acme_gain"])
-        self.assertEqual(
-            lock["packages"],
-            [{"name": "acme_gain", "vendor": "acme", "version": "1.2.3", "source": "path", "path": "../acme_gain", "dependencies": ["yup_core"]}],
-        )
+        assert lock["manifestHash"] == manifest_hash(self.project / "yup.yaml")
+        assert lock["project"] == {"name": "Demo", "version": "0.3.0"}
+        assert lock["plugin"] == {"code": "Demo", "formats": ["clap", "vst3"]}
+        assert lock["yup"] == {"source": "path", "version": "9.1.0", "path": "../framework"}
+        assert lock["dependencies"] == ["yup_gui", "acme_gain"]
+        assert lock["packages"] == (
+            [{"name": "acme_gain", "vendor": "acme", "version": "1.2.3", "source": "path", "path": "../acme_gain", "dependencies": ["yup_core"]}])
 
     def test_sync_writes_the_bootstrap_and_keeps_the_store_out_of_git(self):
         self.write_manifest()
         self.sync()
 
-        self.assertEqual((self.project / "cmake/yup_bootstrap.cmake").read_bytes(), (ROOT / "cmake/yup_bootstrap.cmake").read_bytes())
-        self.assertEqual((self.project / ".yup/.gitignore").read_text(), "*\n")
+        assert (self.project / "cmake/yup_bootstrap.cmake").read_bytes() == (ROOT / "cmake/yup_bootstrap.cmake").read_bytes()
+        assert (self.project / ".yup/.gitignore").read_text() == "*\n"
 
     def test_sync_twice_changes_nothing(self):
         self.write_manifest()
@@ -568,19 +574,19 @@ class ProjectTests(ProjectTestCase):
         written = (self.project / "yup.lock").read_bytes()
 
         document = self.sync()
-        self.assertFalse(document["data"]["lockChanged"])
-        self.assertEqual((self.project / "yup.lock").read_bytes(), written)
-        self.assertIn("yup.lock is up to date", self.run_tool("-C", "project", "sync").stdout)
+        assert not document["data"]["lockChanged"]
+        assert (self.project / "yup.lock").read_bytes() == written
+        assert "yup.lock is up to date" in self.run_tool("-C", "project", "sync").stdout
 
     def test_sync_runs_from_a_folder_inside_the_project(self):
         self.write_manifest()
         self.write("project/source/main.cpp", "int main() {}\n")
 
         result = self.run_tool("-C", "project/source", "sync")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Locked YUP 9.1.0 and 0 packages", result.stdout)
-        self.assertTrue((self.project / "yup.lock").exists())
-        self.assertFalse((self.project / "source/yup.lock").exists())
+        assert result.returncode == 0, result.stderr
+        assert "Locked YUP 9.1.0 and 0 packages" in result.stdout
+        assert (self.project / "yup.lock").exists()
+        assert not (self.project / "source/yup.lock").exists()
 
     def test_sync_fetches_a_module_of_a_repository_at_a_tag(self):
         repository = self.root / "modules"
@@ -591,12 +597,11 @@ class ProjectTests(ProjectTestCase):
 
         self.write_manifest(f"  acme_gain: {{ git: {repository}, tag: v1.2.3, subdir: acme_gain }}\n")
         document = self.sync()
-        self.assertEqual(document["data"]["fetched"], ["acme_gain"])
+        assert document["data"]["fetched"] == ["acme_gain"]
 
         fetched = self.project / ".yup/packages/acme_gain"
-        self.assertEqual(sorted(file.name for file in fetched.iterdir()), [".clang-format", "LICENSE", "acme_gain.cpp", "acme_gain.h"])
-        self.assertEqual(
-            self.package("acme_gain"),
+        assert sorted(file.name for file in fetched.iterdir()) == [".clang-format", "LICENSE", "acme_gain.cpp", "acme_gain.h"]
+        assert self.package("acme_gain") == (
             {
                 "name": "acme_gain",
                 "vendor": "acme",
@@ -608,12 +613,11 @@ class ProjectTests(ProjectTestCase):
                 "subdir": "acme_gain",
                 "treeHash": tree_hash(repository / "acme_gain"),
                 "dependencies": ["yup_core"],
-            },
-        )
-        self.assertEqual(tree_hash(fetched), tree_hash(repository / "acme_gain"))
-        self.assertEqual(json.loads((self.project / ".yup/packages/acme_gain.json").read_text()), {"commit": commit, "treeHash": tree_hash(fetched)})
-        self.assertFalse((self.project / ".yup/tmp/acme_gain").exists())
-        self.assertEqual(self.sync()["data"]["fetched"], [])
+            })
+        assert tree_hash(fetched) == tree_hash(repository / "acme_gain")
+        assert json.loads((self.project / ".yup/packages/acme_gain.json").read_text()) == {"commit": commit, "treeHash": tree_hash(fetched)}
+        assert not (self.project / ".yup/tmp/acme_gain").exists()
+        assert self.sync()["data"]["fetched"] == []
 
     def test_sync_fetches_a_repository_that_is_the_module(self):
         repository = self.make_package("acme_gain")
@@ -623,9 +627,9 @@ class ProjectTests(ProjectTestCase):
         self.sync()
 
         package = self.package("acme_gain")
-        self.assertEqual((package["commit"], package["subdir"]), (commit, "."))
-        self.assertFalse((self.project / ".yup/packages/acme_gain/.git").exists())
-        self.assertEqual(package["treeHash"], tree_hash(repository))
+        assert (package["commit"], package["subdir"]) == (commit, ".")
+        assert not (self.project / ".yup/packages/acme_gain/.git").exists()
+        assert package["treeHash"] == tree_hash(repository)
 
     def test_sync_keeps_the_commit_of_a_branch_until_the_manifest_asks_for_another(self):
         repository = self.make_package("acme_gain")
@@ -635,21 +639,21 @@ class ProjectTests(ProjectTestCase):
 
         self.make_package("acme_gain", version="1.3.0")
         second = self.commit(repository)
-        self.assertFalse(self.sync()["data"]["lockChanged"])
-        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]), (first, "refs/heads/main"))
+        assert not self.sync()["data"]["lockChanged"]
+        assert (self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]) == (first, "refs/heads/main")
 
         # Nothing at all is not the branch that was asked for: the commit is looked up again
         self.write_manifest(f"  acme_gain: {{ git: {repository} }}\n")
         self.sync()
-        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]), (second, "HEAD"))
+        assert (self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]) == (second, "HEAD")
 
         self.make_package("acme_gain", version="1.4.0")
         self.commit(repository)
 
         self.write_manifest(f"  acme_gain: {{ git: {repository}, rev: {first} }}\n")
-        self.assertEqual(self.sync()["data"]["fetched"], ["acme_gain"])
-        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["version"]), (first, "1.2.3"))
-        self.assertNotIn("ref", self.package("acme_gain"))
+        assert self.sync()["data"]["fetched"] == ["acme_gain"]
+        assert (self.package("acme_gain")["commit"], self.package("acme_gain")["version"]) == (first, "1.2.3")
+        assert "ref" not in self.package("acme_gain")
 
     def test_sync_records_the_cmake_file_of_a_module(self):
         self.make_package("acme_gain")
@@ -657,7 +661,7 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n")
         self.sync()
 
-        self.assertEqual(self.package("acme_gain")["cmake"], "cmake/acme_gain.cmake")
+        assert self.package("acme_gain")["cmake"] == "cmake/acme_gain.cmake"
 
     def test_sync_locks_the_dependencies_of_a_group_too(self):
         self.make_package("acme_gain")
@@ -666,10 +670,10 @@ class ProjectTests(ProjectTestCase):
         self.sync()
 
         lock = self.lock()
-        self.assertEqual(lock["dependencies"], ["acme_gain"])
-        self.assertEqual(lock["groups"], {"test": ["acme_testing", "acme_gain"]})
-        self.assertEqual([package["name"] for package in lock["packages"]], ["acme_gain", "acme_testing"])
-        self.assertEqual(self.package("acme_testing")["dependencies"], ["acme_gain", "yup_core"])
+        assert lock["dependencies"] == ["acme_gain"]
+        assert lock["groups"] == {"test": ["acme_testing", "acme_gain"]}
+        assert [package["name"] for package in lock["packages"]] == ["acme_gain", "acme_testing"]
+        assert self.package("acme_testing")["dependencies"] == ["acme_gain", "yup_core"]
 
     # ==== sync: the framework
 
@@ -678,10 +682,10 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest(framework='version: "^9.0"')
 
         document = self.sync(env={"YUP_REPOSITORY": str(repository)})
-        self.assertEqual(document["data"]["fetched"], ["yup"])
-        self.assertEqual(self.lock()["yup"], {"source": "git", "version": "9.1.0", "git": str(repository), "commit": commits["9.1.0"]})
-        self.assertTrue((self.project / ".yup/yup/modules/yup_core/yup_core.h").exists())
-        self.assertEqual(json.loads((self.project / ".yup/yup.json").read_text())["commit"], commits["9.1.0"])
+        assert document["data"]["fetched"] == ["yup"]
+        assert self.lock()["yup"] == {"source": "git", "version": "9.1.0", "git": str(repository), "commit": commits["9.1.0"]}
+        assert (self.project / ".yup/yup/modules/yup_core/yup_core.h").exists()
+        assert json.loads((self.project / ".yup/yup.json").read_text())["commit"] == commits["9.1.0"]
 
     def test_sync_keeps_the_locked_release_while_the_range_allows_it(self):
         repository, commits = self.make_releases()
@@ -689,72 +693,72 @@ class ProjectTests(ProjectTestCase):
 
         self.write_manifest(framework='version: "=9.0.0"')
         self.sync(env=environment)
-        self.assertEqual(self.lock()["yup"]["commit"], commits["9.0.0"])
+        assert self.lock()["yup"]["commit"] == commits["9.0.0"]
 
         self.write_manifest(framework='version: "^9.0"')
         self.sync(env=environment)
-        self.assertEqual(self.lock()["yup"]["version"], "9.0.0")
+        assert self.lock()["yup"]["version"] == "9.0.0"
 
         self.write_manifest(framework='version: ">=10"')
         self.sync(env=environment)
-        self.assertEqual(self.lock()["yup"], {"source": "git", "version": "10.0.0", "git": str(repository), "commit": commits["10.0.0"]})
+        assert self.lock()["yup"] == {"source": "git", "version": "10.0.0", "git": str(repository), "commit": commits["10.0.0"]}
 
     def test_sync_tells_when_no_release_is_in_the_range(self):
         repository, _ = self.make_releases()
         self.write_manifest(framework='version: "^11"')
 
         document = self.sync(exit_code=4, env={"YUP_REPOSITORY": str(repository)})
-        self.assertEqual(document["error"]["code"], "resolution_failed")
-        self.assertIn("^11", document["error"]["message"])
+        assert document["error"]["code"] == "resolution_failed"
+        assert "^11" in document["error"]["message"]
 
     def test_sync_pins_a_branch_or_a_tag_of_a_fork_of_the_framework(self):
         repository, commits = self.make_releases()
 
         self.write_manifest(framework=f"git: {repository}\n  tag: v9.0.0")
         self.sync()
-        self.assertEqual(self.lock()["yup"], {"source": "git", "version": "9.0.0", "git": str(repository), "ref": "refs/tags/v9.0.0", "commit": commits["9.0.0"]})
+        assert self.lock()["yup"] == {"source": "git", "version": "9.0.0", "git": str(repository), "ref": "refs/tags/v9.0.0", "commit": commits["9.0.0"]}
 
         self.write_manifest(framework=f"git: {repository}")
         self.sync()
-        self.assertEqual(self.lock()["yup"], {"source": "git", "version": "10.0.0", "git": str(repository), "ref": "HEAD", "commit": commits["10.0.0"]})
+        assert self.lock()["yup"] == {"source": "git", "version": "10.0.0", "git": str(repository), "ref": "HEAD", "commit": commits["10.0.0"]}
 
     # ==== sync: what it refuses
 
     def test_sync_needs_a_project(self):
         document = self.run_json("sync", exit_code=3)
-        self.assertEqual(document["error"]["code"], "manifest_invalid")
-        self.assertIn("no yup.yaml", document["error"]["message"])
+        assert document["error"]["code"] == "manifest_invalid"
+        assert "no yup.yaml" in document["error"]["message"]
 
         self.write("project/yup.yaml", MODULE_MANIFEST)
-        self.assertEqual(self.sync(exit_code=2)["error"]["code"], "usage")
+        assert self.sync(exit_code=2)["error"]["code"] == "usage"
 
     def test_sync_tells_the_problems_of_the_manifest(self):
         self.write_manifest("  acme_gain: 1.2\n")
 
         document = self.sync(exit_code=3)
-        self.assertEqual(document["error"]["code"], "manifest_invalid")
-        self.assertIn("dependencies.acme_gain is a number", document["error"]["details"]["problems"][0])
-        self.assertFalse((self.project / "yup.lock").exists())
+        assert document["error"]["code"] == "manifest_invalid"
+        assert "dependencies.acme_gain is a number" in document["error"]["details"]["problems"][0]
+        assert not (self.project / "yup.lock").exists()
 
     def test_sync_refuses_a_version_for_a_module_of_the_framework(self):
         self.write_manifest('  yup_gui: "^9.0"\n')
         document = self.sync(exit_code=3)
-        self.assertIn("yup_gui is a module of the framework", document["error"]["message"])
+        assert "yup_gui is a module of the framework" in document["error"]["message"]
 
     def test_sync_needs_a_registry_for_what_is_not_of_the_framework(self):
         for dependency in ("  acme_gain:\n", '  acme_gain: "^1.0"\n'):
             self.write_manifest(dependency)
             document = self.sync(exit_code=4)
-            self.assertEqual(document["error"]["message"], f"acme_gain is neither a module of YUP 9.1.0 nor of the registry {self.root / 'empty-index'}")
-            self.assertIn("--path", document["error"]["hint"])
+            assert document["error"]["message"] == f"acme_gain is neither a module of YUP 9.1.0 nor of the registry {self.root / 'empty-index'}"
+            assert "--path" in document["error"]["hint"]
 
         document = self.sync(exit_code=10, env={"YUP_REGISTRY": str(self.root / "nowhere")})
-        self.assertEqual(document["error"]["message"], f"there is no index in {self.root / 'nowhere'}")
+        assert document["error"]["message"] == f"there is no index in {self.root / 'nowhere'}"
 
     def test_sync_needs_what_a_package_depends_on(self):
         self.make_package("acme_gain", dependencies="yup_core acme_core")
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n")
-        self.assertIn("acme_core is neither a module of YUP 9.1.0 nor of the registry", self.sync(exit_code=4)["error"]["message"])
+        assert "acme_core is neither a module of YUP 9.1.0 nor of the registry" in self.sync(exit_code=4)["error"]["message"]
 
         self.make_package("acme_core", name="acme_core")
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n  acme_core: { path: ../acme_core }\n")
@@ -763,59 +767,59 @@ class ProjectTests(ProjectTestCase):
     def test_sync_refuses_a_folder_that_is_not_the_module(self):
         self.make_package("gain")
         self.write_manifest("  acme_gain: { path: ../gain }\n")
-        self.assertIn("has the name of the module", self.sync(exit_code=3)["error"]["message"])
+        assert "has the name of the module" in self.sync(exit_code=3)["error"]["message"]
 
         self.write_manifest("  acme_gain: { path: ../nowhere/acme_gain }\n")
-        self.assertEqual(self.sync(exit_code=10)["error"]["code"], "not_found")
+        assert self.sync(exit_code=10)["error"]["code"] == "not_found"
 
         self.write_manifest(framework="path: ../nowhere")
-        self.assertIn("is not a checkout of YUP", self.sync(exit_code=3)["error"]["message"])
+        assert "is not a checkout of YUP" in self.sync(exit_code=3)["error"]["message"]
 
     def test_sync_refuses_a_reference_a_repository_does_not_have(self):
         repository = self.make_package("acme_gain")
         self.commit(repository)
 
         self.write_manifest(f"  acme_gain: {{ git: {repository}, tag: v9 }}\n")
-        self.assertEqual(self.sync(exit_code=10)["error"]["code"], "not_found")
+        assert self.sync(exit_code=10)["error"]["code"] == "not_found"
 
         self.write_manifest(f"  acme_gain: {{ git: {repository}, rev: abc1234 }}\n")
-        self.assertIn("full commit id", self.sync(exit_code=3)["error"]["message"])
+        assert "full commit id" in self.sync(exit_code=3)["error"]["message"]
 
         self.write_manifest(f"  acme_gain: {{ git: {self.root / 'nowhere'} }}\n")
-        self.assertEqual(self.sync(exit_code=5)["error"]["code"], "network")
+        assert self.sync(exit_code=5)["error"]["code"] == "network"
 
     def test_sync_locked_never_changes_the_lock(self):
         self.write_manifest()
-        self.assertEqual(self.sync("--locked", exit_code=7)["error"]["code"], "lock_stale")
-        self.assertFalse((self.project / "yup.lock").exists())
+        assert self.sync("--locked", exit_code=7)["error"]["code"] == "lock_stale"
+        assert not (self.project / "yup.lock").exists()
 
         self.sync()
-        self.assertFalse(self.sync("--locked")["data"]["lockChanged"])
+        assert not self.sync("--locked")["data"]["lockChanged"]
 
         self.write_manifest("  yup_gui:\n  yup_core:\n")
         written = (self.project / "yup.lock").read_bytes()
-        self.assertEqual(self.sync("--locked", exit_code=7)["error"]["code"], "lock_stale")
-        self.assertEqual((self.project / "yup.lock").read_bytes(), written)
+        assert self.sync("--locked", exit_code=7)["error"]["code"] == "lock_stale"
+        assert (self.project / "yup.lock").read_bytes() == written
 
     def test_sync_dry_run_tells_without_writing(self):
         self.write_manifest()
 
         document = self.sync("--dry-run")
-        self.assertTrue(document["data"]["lockChanged"])
-        self.assertFalse((self.project / "yup.lock").exists())
-        self.assertFalse((self.project / "cmake").exists())
-        self.assertIn("Would lock YUP 9.1.0", self.run_tool("-C", "project", "sync", "--dry-run").stdout)
+        assert document["data"]["lockChanged"]
+        assert not (self.project / "yup.lock").exists()
+        assert not (self.project / "cmake").exists()
+        assert "Would lock YUP 9.1.0" in self.run_tool("-C", "project", "sync", "--dry-run").stdout
 
     def test_sync_offline_uses_what_is_fetched_and_fetches_nothing(self):
         repository = self.make_package("acme_gain")
         self.commit(repository)
         self.write_manifest(f"  acme_gain: {{ git: {repository} }}\n")
 
-        self.assertEqual(self.sync("--offline", exit_code=5)["error"]["code"], "network")
+        assert self.sync("--offline", exit_code=5)["error"]["code"] == "network"
 
         self.sync()
-        self.assertFalse(self.sync("--offline")["data"]["lockChanged"])
-        self.assertFalse(self.sync(env={"YUP_OFFLINE": "1"})["data"]["lockChanged"])
+        assert not self.sync("--offline")["data"]["lockChanged"]
+        assert not self.sync(env={"YUP_OFFLINE": "1"})["data"]["lockChanged"]
 
     def test_sync_refuses_a_package_that_is_not_what_the_lock_pins(self):
         repository = self.make_package("acme_gain")
@@ -825,8 +829,8 @@ class ProjectTests(ProjectTestCase):
 
         self.write("project/.yup/packages/acme_gain/acme_gain.cpp", "// edited\n")
         document = self.sync(exit_code=6)
-        self.assertEqual(document["error"]["code"], "integrity")
-        self.assertIn(".yup/packages/acme_gain", document["error"]["hint"])
+        assert document["error"]["code"] == "integrity"
+        assert ".yup/packages/acme_gain" in document["error"]["hint"]
 
     # ==== list, tree, metadata, get
 
@@ -840,18 +844,17 @@ class ProjectTests(ProjectTestCase):
         self.make_locked_project()
 
         document = self.run_json("-C", "project", "list")
-        self.assertEqual(document["data"]["framework"]["version"], "9.1.0")
-        self.assertEqual([(package["name"], package["version"]) for package in document["data"]["packages"]], [("acme_core", "0.9.0"), ("acme_gain", "1.2.3")])
+        assert document["data"]["framework"]["version"] == "9.1.0"
+        assert [(package["name"], package["version"]) for package in document["data"]["packages"]] == [("acme_core", "0.9.0"), ("acme_gain", "1.2.3")]
 
         lines = self.run_tool("-C", "project", "list").stdout.splitlines()
-        self.assertEqual([line.split() for line in lines], [["yup", "9.1.0", "path", "../framework"], ["acme_core", "0.9.0", "path", "../acme_core"], ["acme_gain", "1.2.3", "path", "../acme_gain"]])
+        assert [line.split() for line in lines] == [["yup", "9.1.0", "path", "../framework"], ["acme_core", "0.9.0", "path", "../acme_core"], ["acme_gain", "1.2.3", "path", "../acme_gain"]]
 
     def test_tree_shows_what_depends_on_what(self):
         self.make_locked_project()
 
         text = self.run_tool("-C", "project", "tree").stdout
-        self.assertEqual(
-            text,
+        assert text == (
             "Demo 0.3.0\n"
             "|-- yup_gui (YUP 9.1.0)\n"
             "|-- acme_gain 1.2.3\n"
@@ -859,13 +862,12 @@ class ProjectTests(ProjectTestCase):
             "|   |   `-- yup_core (YUP 9.1.0)\n"
             "|   `-- yup_core (YUP 9.1.0)\n"
             "`-- acme_core 0.9.0\n"
-            "    `-- yup_core (YUP 9.1.0)\n",
-        )
+            "    `-- yup_core (YUP 9.1.0)\n")
 
         tree = self.run_json("-C", "project", "tree")["data"]
-        self.assertEqual([node["name"] for node in tree["dependencies"]], ["yup_gui", "acme_gain", "acme_core"])
-        self.assertTrue(tree["dependencies"][0]["isFramework"])
-        self.assertEqual(tree["dependencies"][1]["dependencies"][0]["dependencies"][0]["name"], "yup_core")
+        assert [node["name"] for node in tree["dependencies"]] == ["yup_gui", "acme_gain", "acme_core"]
+        assert tree["dependencies"][0]["isFramework"]
+        assert tree["dependencies"][1]["dependencies"][0]["dependencies"][0]["name"] == "yup_core"
 
     def test_graph_prints_the_modules_and_what_they_depend_on_for_graphviz(self):
         self.make_locked_project()
@@ -905,74 +907,74 @@ class ProjectTests(ProjectTestCase):
             "}\n"
         )
 
-        self.assertEqual(self.run_tool("-C", "project", "graph").stdout, dot)
+        assert self.run_tool("-C", "project", "graph").stdout == dot
 
         graph = self.run_json("-C", "project", "graph")
-        self.assertEqual(graph["warnings"], [])
-        self.assertEqual(graph["data"]["dot"], dot)
-        self.assertEqual([(node["name"], node["kind"]) for node in graph["data"]["nodes"]],
+        assert graph["warnings"] == []
+        assert graph["data"]["dot"] == dot
+        assert [(node["name"], node["kind"]) for node in graph["data"]["nodes"]] == (
                          [("Demo", "project"), ("yup_gui", "framework"), ("acme_gain", "package"), ("acme_core", "package"), ("acme_testing", "package"), ("yup_core", "framework"), ("zlib", "framework")])
-        self.assertIn({"from": "Demo", "to": "acme_testing", "group": "test"}, graph["data"]["edges"])
-        self.assertIn({"from": "yup_core", "to": "zlib"}, graph["data"]["edges"])
-        self.assertEqual(len(graph["data"]["edges"]), 9)
+        assert {"from": "Demo", "to": "acme_testing", "group": "test"} in graph["data"]["edges"]
+        assert {"from": "yup_core", "to": "zlib"} in graph["data"]["edges"]
+        assert len(graph["data"]["edges"]) == 9
 
         if shutil.which("dot"):
-            self.assertEqual(subprocess.run(["dot", "-Tsvg", "-o", os.devnull], input=dot, text=True, capture_output=True).stderr, "")
+            assert subprocess.run(["dot", "-Tsvg", "-o", os.devnull], input=dot, text=True, capture_output=True).stderr == ""
 
     def test_graph_writes_a_file_and_stops_at_a_framework_that_is_not_fetched(self):
         self.make_locked_project()
 
         result = self.run_tool("-C", "project", "graph", "--output", "docs/modules.dot")
-        self.assertEqual(result.stdout, f"Wrote the graph of 5 modules to {self.project / 'docs/modules.dot'}\n")
-        self.assertEqual((self.project / "docs/modules.dot").read_text(), self.run_tool("-C", "project", "graph").stdout)
+        assert result.stdout == f"Wrote the graph of 5 modules to {self.project / 'docs/modules.dot'}\n"
+        assert (self.project / "docs/modules.dot").read_text() == self.run_tool("-C", "project", "graph").stdout
 
         shutil.rmtree(self.framework)
         graph = self.run_json("-C", "project", "graph")
-        self.assertEqual([warning["code"] for warning in graph["warnings"]], ["framework_missing"])
-        self.assertEqual([node["name"] for node in graph["data"]["nodes"] if node["kind"] == "framework"], ["yup_gui", "yup_core"])
+        assert [warning["code"] for warning in graph["warnings"]] == ["framework_missing"]
+        assert [node["name"] for node in graph["data"]["nodes"] if node["kind"] == "framework"] == ["yup_gui", "yup_core"]
 
-        self.assertEqual(self.run_json("-C", "project", "graph", "--output", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.run_json("-C", "project", "graph", "extra", exit_code=2)["error"]["code"], "usage")
+        assert self.run_json("-C", "project", "graph", "--output", exit_code=2)["error"]["code"] == "usage"
+        assert self.run_json("-C", "project", "graph", "extra", exit_code=2)["error"]["code"] == "usage"
 
     def test_list_tree_and_graph_need_a_lock(self):
         self.write_manifest()
 
         for command in ("list", "tree", "graph"):
             document = self.run_json("-C", "project", command, exit_code=3)
-            self.assertIn("yup sync", document["error"]["hint"])
+            assert "yup sync" in document["error"]["hint"]
 
     def test_metadata_tells_the_project_before_and_after_it_is_locked(self):
         self.make_package("acme_gain")
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n")
 
         data = self.run_json("-C", "project", "metadata")["data"]
-        self.assertEqual(Path(data["root"]), self.project)
-        self.assertEqual((data["isLocked"], data["isLockCurrent"]), (False, False))
-        self.assertEqual(data["project"], {"name": "Demo", "version": "0.3.0"})
-        self.assertEqual(data["plugin"]["formats"], ["clap", "vst3"])
-        self.assertNotIn("packages", data)
+        assert Path(data["root"]) == self.project
+        assert (data["isLocked"], data["isLockCurrent"]) == (False, False)
+        assert data["project"] == {"name": "Demo", "version": "0.3.0"}
+        assert data["plugin"]["formats"] == ["clap", "vst3"]
+        assert "packages" not in data
 
         self.sync()
         data = self.run_json("-C", "project", "metadata")["data"]
-        self.assertEqual((data["isLocked"], data["isLockCurrent"]), (True, True))
-        self.assertEqual(data["framework"]["version"], "9.1.0")
-        self.assertEqual([package["name"] for package in data["packages"]], ["acme_gain"])
+        assert (data["isLocked"], data["isLockCurrent"]) == (True, True)
+        assert data["framework"]["version"] == "9.1.0"
+        assert [package["name"] for package in data["packages"]] == ["acme_gain"]
 
         self.write_manifest("  yup_gui:\n  acme_gain: { path: ../acme_gain }\n")
         data = self.run_json("-C", "project", "metadata")["data"]
-        self.assertEqual((data["isLocked"], data["isLockCurrent"]), (True, False))
-        self.assertIn("run yup sync", self.run_tool("-C", "project", "metadata").stdout)
+        assert (data["isLocked"], data["isLockCurrent"]) == (True, False)
+        assert "run yup sync" in self.run_tool("-C", "project", "metadata").stdout
 
     def test_get_prints_a_value_of_the_manifest(self):
         self.write_manifest()
 
         for key, text, value in (("project.version", "0.3.0", "0.3.0"), ("plugin.formats", "clap vst3", ["clap", "vst3"]), ("yup.path", "../framework", "../framework"), ("manifest", "1", 1)):
-            self.assertEqual(self.run_tool("-C", "project", "get", key).stdout, text + "\n")
-            self.assertEqual(self.run_json("-C", "project", "get", key)["data"], {"key": key, "value": value})
+            assert self.run_tool("-C", "project", "get", key).stdout == text + "\n"
+            assert self.run_json("-C", "project", "get", key)["data"] == {"key": key, "value": value}
 
-        self.assertEqual(self.run_json("-C", "project", "get", "project.licence", exit_code=10)["error"]["code"], "not_found")
-        self.assertEqual(self.run_json("-C", "project", "get", "project", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.run_json("-C", "project", "get", exit_code=2)["error"]["code"], "usage")
+        assert self.run_json("-C", "project", "get", "project.licence", exit_code=10)["error"]["code"] == "not_found"
+        assert self.run_json("-C", "project", "get", "project", exit_code=2)["error"]["code"] == "usage"
+        assert self.run_json("-C", "project", "get", exit_code=2)["error"]["code"] == "usage"
 
     # ==== init
 
@@ -981,16 +983,14 @@ class ProjectTests(ProjectTestCase):
         folder.mkdir()
 
         result = self.run_tool("-C", "my-synth", "init", "--yup", "../framework")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Created yup.yaml for mysynth, with YUP 9.1.0", result.stdout)
-        self.assertIn("yup_bootstrap_dependencies()", result.stdout)
+        assert result.returncode == 0, result.stderr
+        assert "Created yup.yaml for mysynth, with YUP 9.1.0" in result.stdout
+        assert "yup_bootstrap_dependencies()" in result.stdout
 
-        self.assertEqual(
-            (folder / "yup.yaml").read_text(),
-            'manifest: 1\n\nproject:\n  name: mysynth\n  version: 0.1.0\n\nyup:\n  path: "../framework"\n\ndependencies:\n',
-        )
-        self.assertEqual(json.loads((folder / "yup.lock").read_text())["yup"], {"source": "path", "version": "9.1.0", "path": "../framework"})
-        self.assertTrue((folder / "cmake/yup_bootstrap.cmake").exists())
+        assert (folder / "yup.yaml").read_text() == (
+            'manifest: 1\n\nproject:\n  name: mysynth\n  version: 0.1.0\n\nyup:\n  path: "../framework"\n\ndependencies:\n')
+        assert json.loads((folder / "yup.lock").read_text())["yup"] == {"source": "path", "version": "9.1.0", "path": "../framework"}
+        assert (folder / "cmake/yup_bootstrap.cmake").exists()
 
     def test_init_takes_the_name_and_the_releases_it_is_given(self):
         repository, commits = self.make_releases()
@@ -1003,13 +1003,13 @@ class ProjectTests(ProjectTestCase):
         ):
             (self.root / folder).mkdir()
             result = self.run_tool("-C", folder, "init", "--json", *args, env=environment)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertEqual(json.loads(result.stdout)["data"]["framework"], locked)
+            assert result.returncode == 0, result.stdout
+            assert json.loads(result.stdout)["data"]["framework"] == locked
 
             manifest = (self.root / folder / "yup.yaml").read_text()
-            self.assertIn(f"  name: {name}\n", manifest)
-            self.assertIn(f"  version: {version}\n", manifest)
-            self.assertEqual(json.loads((self.root / folder / "yup.lock").read_text())["yup"]["commit"], commits[locked])
+            assert f"  name: {name}\n" in manifest
+            assert f"  version: {version}\n" in manifest
+            assert json.loads((self.root / folder / "yup.lock").read_text())["yup"]["commit"] == commits[locked]
 
     def test_init_leaves_nothing_when_it_fails(self):
         repository, _ = self.make_releases()
@@ -1025,17 +1025,17 @@ class ProjectTests(ProjectTestCase):
             (["extra"], 2, {}),
         ):
             result = self.run_tool("-C", "empty", "init", "--json", *args, env=environment)
-            self.assertEqual(result.returncode, exit_code, f"{args}: {result.stdout}")
-            self.assertEqual(list(folder.iterdir()), [], args)
+            assert result.returncode == exit_code, f"{args}: {result.stdout}"
+            assert list(folder.iterdir()) == [], args
 
         dry = self.run_json("-C", "empty", "init", "--yup", "../framework", "--dry-run")
-        self.assertIn('path: "../framework"', dry["data"]["manifest"])
-        self.assertEqual(list(folder.iterdir()), [])
+        assert 'path: "../framework"' in dry["data"]["manifest"]
+        assert list(folder.iterdir()) == []
 
     def test_init_refuses_a_folder_that_is_a_project(self):
         self.write_manifest()
         document = self.run_json("-C", "project", "init", "--yup", "../framework", exit_code=2)
-        self.assertIn("already", document["error"]["message"])
+        assert "already" in document["error"]["message"]
 
     # ==== add and remove
 
@@ -1049,13 +1049,11 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest("")
 
         document = self.add("yup_gui", "yup_core")
-        self.assertEqual(
-            document["data"]["added"],
-            [{"name": "yup_gui", "version": "9.1.0", "isFramework": True}, {"name": "yup_core", "version": "9.1.0", "isFramework": True}],
-        )
-        self.assertTrue(self.manifest().endswith("dependencies:\n  yup_gui:\n  yup_core:\n"))
-        self.assertEqual(self.lock()["dependencies"], ["yup_gui", "yup_core"])
-        self.assertIn("Added yup_gui (YUP 9.1.0)", self.run_tool("-C", "project", "add", "yup_gui").stdout)
+        assert document["data"]["added"] == (
+            [{"name": "yup_gui", "version": "9.1.0", "isFramework": True}, {"name": "yup_core", "version": "9.1.0", "isFramework": True}])
+        assert self.manifest().endswith("dependencies:\n  yup_gui:\n  yup_core:\n")
+        assert self.lock()["dependencies"] == ["yup_gui", "yup_core"]
+        assert "Added yup_gui (YUP 9.1.0)" in self.run_tool("-C", "project", "add", "yup_gui").stdout
 
     def test_add_takes_a_module_from_a_folder(self):
         self.make_package("acme_gain")
@@ -1063,9 +1061,9 @@ class ProjectTests(ProjectTestCase):
         self.write("project/source/main.cpp", "int main() {}\n")
 
         document = self.add("acme_gain", "--path", "../../acme_gain", folder="project/source")
-        self.assertEqual(document["data"]["added"], [{"name": "acme_gain", "version": "1.2.3", "isFramework": False}])
-        self.assertTrue(self.manifest().endswith('  yup_gui:\n  acme_gain: { path: "../acme_gain" }\n'))
-        self.assertEqual(self.package("acme_gain")["path"], "../acme_gain")
+        assert document["data"]["added"] == [{"name": "acme_gain", "version": "1.2.3", "isFramework": False}]
+        assert self.manifest().endswith('  yup_gui:\n  acme_gain: { path: "../acme_gain" }\n')
+        assert self.package("acme_gain")["path"] == "../acme_gain"
 
     def test_add_takes_a_module_from_a_repository(self):
         repository = self.root / "modules"
@@ -1075,10 +1073,10 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest()
 
         document = self.add("acme_gain", "--git", str(repository), "--tag", "v1.2.3", "--subdir", "acme_gain")
-        self.assertEqual(document["data"]["fetched"], ["acme_gain"])
+        assert document["data"]["fetched"] == ["acme_gain"]
         quoted = str(repository).replace("\\", "\\\\")  # A path of Windows has its backslashes escaped between quotes
-        self.assertTrue(self.manifest().endswith(f'  acme_gain: {{ git: "{quoted}", tag: v1.2.3, subdir: acme_gain }}\n'), self.manifest())
-        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]), (commit, "refs/tags/v1.2.3"))
+        assert self.manifest().endswith(f'  acme_gain: {{ git: "{quoted}", tag: v1.2.3, subdir: acme_gain }}\n'), self.manifest()
+        assert (self.package("acme_gain")["commit"], self.package("acme_gain")["ref"]) == (commit, "refs/tags/v1.2.3")
 
     def test_add_keeps_the_comments_and_the_layout_of_the_manifest(self):
         self.make_package("acme_gain")
@@ -1089,7 +1087,7 @@ class ProjectTests(ProjectTestCase):
         self.write("project/yup.yaml", manifest)
 
         self.add("acme_gain", "--path", "../acme_gain")
-        self.assertEqual(self.manifest(), manifest.replace("    yup_gui:\n", '    yup_gui:\n    acme_gain: { path: "../acme_gain" }\n'))
+        assert self.manifest() == manifest.replace("    yup_gui:\n", '    yup_gui:\n    acme_gain: { path: "../acme_gain" }\n')
 
     def test_add_replaces_a_dependency_that_is_there(self):
         self.make_package("acme_gain")
@@ -1097,19 +1095,19 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest("  acme_gain: { path: ../acme_gain }\n  yup_gui:\n")
 
         self.add("acme_gain", "--path", "../other/acme_gain")
-        self.assertTrue(self.manifest().endswith('  acme_gain: { path: "../other/acme_gain" }\n  yup_gui:\n'))
-        self.assertEqual(self.package("acme_gain")["version"], "2.0.0")
+        assert self.manifest().endswith('  acme_gain: { path: "../other/acme_gain" }\n  yup_gui:\n')
+        assert self.package("acme_gain")["version"] == "2.0.0"
 
     def test_add_to_a_group(self):
         self.make_package("acme_testing", name="acme_testing")
         self.write_manifest()
 
         self.add("acme_testing", "--path", "../acme_testing", "--group", "test")
-        self.assertTrue(self.manifest().endswith('  yup_gui:\n\ngroups:\n  test:\n    acme_testing: { path: "../acme_testing" }\n'))
-        self.assertEqual(self.lock()["groups"], {"test": ["acme_testing"]})
+        assert self.manifest().endswith('  yup_gui:\n\ngroups:\n  test:\n    acme_testing: { path: "../acme_testing" }\n')
+        assert self.lock()["groups"] == {"test": ["acme_testing"]}
 
         self.run_json("-C", "project", "remove", "acme_testing", "--group", "test")
-        self.assertEqual(self.lock()["groups"], {"test": []})
+        assert self.lock()["groups"] == {"test": []}
 
     def test_add_changes_nothing_when_the_project_cannot_be_locked(self):
         self.write_manifest()
@@ -1118,11 +1116,11 @@ class ProjectTests(ProjectTestCase):
 
         for args, exit_code in ((["acme_gain@^1.0"], 4), (["acme_gain", "--path", "../nowhere/acme_gain"], 10), (["yup_gui@^9.0"], 3), (["acme-gain"], 3)):
             self.add(*args, exit_code=exit_code)
-            self.assertEqual((self.manifest(), (self.project / "yup.lock").read_bytes()), (manifest, lock), args)
+            assert (self.manifest(), (self.project / "yup.lock").read_bytes()) == (manifest, lock), args
 
         dry = self.add("yup_core", "--dry-run")
-        self.assertIn("  yup_core:\n", dry["data"]["manifest"])
-        self.assertEqual(self.manifest(), manifest)
+        assert "  yup_core:\n" in dry["data"]["manifest"]
+        assert self.manifest() == manifest
 
     def test_add_tells_when_a_module_brings_cmake_code(self):
         self.make_package("acme_gain")
@@ -1130,18 +1128,18 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest()
 
         document = self.add("acme_gain", "--path", "../acme_gain")
-        self.assertEqual([warning["code"] for warning in document["warnings"]], ["cmake_support"])
-        self.assertIn("cmake/acme_gain.cmake", document["warnings"][0]["message"])
+        assert [warning["code"] for warning in document["warnings"]] == ["cmake_support"]
+        assert "cmake/acme_gain.cmake" in document["warnings"][0]["message"]
 
         result = self.run_tool("-C", "project", "add", "acme_gain", "--path", "../acme_gain")
-        self.assertIn("warning: acme_gain brings CMake code", result.stderr)
-        self.assertIn("Added acme_gain 1.2.3", result.stdout)
+        assert "warning: acme_gain brings CMake code" in result.stderr
+        assert "Added acme_gain 1.2.3" in result.stdout
 
     def test_add_refuses_what_makes_no_sense(self):
         self.write_manifest()
 
         for args in ([], ["acme_gain", "--git", "url", "--path", "dir"], ["acme_gain", "--tag", "v1"], ["acme_gain", "acme_core", "--path", "dir"], ["acme_gain", "--git"], ["acme_gain@^1.0", "--path", "dir"], ["acme_gain", "--frobnicate"]):
-            self.assertEqual(self.add(*args, exit_code=2)["error"]["code"], "usage", args)
+            assert self.add(*args, exit_code=2)["error"]["code"] == "usage", args
 
     def test_remove_takes_a_dependency_out_of_the_manifest_and_the_lock(self):
         self.make_package("acme_gain")
@@ -1149,10 +1147,10 @@ class ProjectTests(ProjectTestCase):
         self.sync()
 
         document = self.run_json("-C", "project", "remove", "acme_gain", "yup_core")
-        self.assertEqual(document["data"]["removed"], ["acme_gain", "yup_core"])
-        self.assertTrue(self.manifest().endswith("dependencies:\n  yup_gui:\n"))
-        self.assertEqual((self.lock()["dependencies"], self.lock()["packages"]), (["yup_gui"], []))
-        self.assertIn("Removed yup_gui", self.run_tool("-C", "project", "remove", "yup_gui").stdout)
+        assert document["data"]["removed"] == ["acme_gain", "yup_core"]
+        assert self.manifest().endswith("dependencies:\n  yup_gui:\n")
+        assert (self.lock()["dependencies"], self.lock()["packages"]) == (["yup_gui"], [])
+        assert "Removed yup_gui" in self.run_tool("-C", "project", "remove", "yup_gui").stdout
 
     def test_remove_changes_nothing_when_it_cannot(self):
         self.make_package("acme_gain", dependencies="yup_core acme_core")
@@ -1161,10 +1159,10 @@ class ProjectTests(ProjectTestCase):
         self.sync()
         manifest = self.manifest()
 
-        self.assertEqual(self.run_json("-C", "project", "remove", "yup_gui", exit_code=10)["error"]["code"], "not_found")
-        self.assertIn("acme_core is neither a module of YUP", self.run_json("-C", "project", "remove", "acme_core", exit_code=4)["error"]["message"])
-        self.assertEqual(self.run_json("-C", "project", "remove", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.manifest(), manifest)
+        assert self.run_json("-C", "project", "remove", "yup_gui", exit_code=10)["error"]["code"] == "not_found"
+        assert "acme_core is neither a module of YUP" in self.run_json("-C", "project", "remove", "acme_core", exit_code=4)["error"]["message"]
+        assert self.run_json("-C", "project", "remove", exit_code=2)["error"]["code"] == "usage"
+        assert self.manifest() == manifest
 
     # ==== set
 
@@ -1183,14 +1181,14 @@ class ProjectTests(ProjectTestCase):
 
         manifest = self.manifest()
         for line in ('  version: "0.4.0"\n', "  formats: [clap, vst3, au]\n", "  isSynth: true\n", "  voices: 16\n", '  greeting: "hello world"\n', '  company: "42"\n'):
-            self.assertIn(line, manifest)
+            assert line in manifest
 
         lock = self.lock()
-        self.assertEqual(lock["project"], {"name": "Demo", "version": "0.4.0", "company": "42"})
-        self.assertEqual(lock["plugin"], {"code": "Demo", "formats": ["clap", "vst3", "au"], "isSynth": True})
-        self.assertEqual(lock["custom"], {"voices": 16, "greeting": "hello world"})
-        self.assertEqual(self.run_tool("-C", "project", "get", "custom.greeting").stdout, "hello world\n")
-        self.assertIn("Set project.version to", self.run_tool("-C", "project", "set", "project.version", "0.5.0").stdout)
+        assert lock["project"] == {"name": "Demo", "version": "0.4.0", "company": "42"}
+        assert lock["plugin"] == {"code": "Demo", "formats": ["clap", "vst3", "au"], "isSynth": True}
+        assert lock["custom"] == {"voices": 16, "greeting": "hello world"}
+        assert self.run_tool("-C", "project", "get", "custom.greeting").stdout == "hello world\n"
+        assert "Set project.version to" in self.run_tool("-C", "project", "set", "project.version", "0.5.0").stdout
 
     def test_set_moves_the_framework(self):
         repository, commits = self.make_releases()
@@ -1198,21 +1196,21 @@ class ProjectTests(ProjectTestCase):
         self.sync()
 
         self.set("yup.tag", "v9.1.0")
-        self.assertEqual((self.lock()["yup"]["version"], self.lock()["yup"]["commit"]), ("9.1.0", commits["9.1.0"]))
+        assert (self.lock()["yup"]["version"], self.lock()["yup"]["commit"]) == ("9.1.0", commits["9.1.0"])
 
     def test_set_changes_nothing_when_the_value_is_refused(self):
         self.write_manifest()
         self.sync()
         manifest = self.manifest()
 
-        self.assertIn("project.name", self.set("project.name", "My Demo", exit_code=3)["error"]["details"]["problems"][0])
-        self.assertIn("project.version", self.set("project.version", "1.0", exit_code=3)["error"]["details"]["problems"][0])
+        assert "project.name" in self.set("project.name", "My Demo", exit_code=3)["error"]["details"]["problems"][0]
+        assert "project.version" in self.set("project.version", "1.0", exit_code=3)["error"]["details"]["problems"][0]
 
         for args in (["dependencies.yup_core", "x"], ["project", "x"], ["custom.a.b", "x"], ["project.version"], []):
-            self.assertEqual(self.set(*args, exit_code=2)["error"]["code"], "usage", args)
+            assert self.set(*args, exit_code=2)["error"]["code"] == "usage", args
 
-        self.assertEqual(self.set("project.version", "9.9.9", "--dry-run")["data"], {"key": "project.version", "yaml": '"9.9.9"'})
-        self.assertEqual(self.manifest(), manifest)
+        assert self.set("project.version", "9.9.9", "--dry-run")["data"] == {"key": "project.version", "yaml": '"9.9.9"'}
+        assert self.manifest() == manifest
 
     # ==== update
 
@@ -1222,22 +1220,22 @@ class ProjectTests(ProjectTestCase):
         self.write_manifest(f"  yup_gui:\n  acme_gain: {{ git: {repository}, branch: main }}\n")
         self.sync()
 
-        self.assertEqual(self.run_json("-C", "project", "update")["data"]["updated"], [])
-        self.assertIn("Everything is as new as the manifest allows", self.run_tool("-C", "project", "update").stdout)
+        assert self.run_json("-C", "project", "update")["data"]["updated"] == []
+        assert "Everything is as new as the manifest allows" in self.run_tool("-C", "project", "update").stdout
 
         self.make_package("acme_gain", version="1.3.0")
         second = self.commit(repository)
 
         dry = self.run_json("-C", "project", "update", "--dry-run")
-        self.assertEqual(dry["data"]["updated"], [{"name": "acme_gain", "from": "1.2.3", "to": "1.3.0", "commit": second}])
-        self.assertEqual(self.package("acme_gain")["commit"], first)
+        assert dry["data"]["updated"] == [{"name": "acme_gain", "from": "1.2.3", "to": "1.3.0", "commit": second}]
+        assert self.package("acme_gain")["commit"] == first
 
-        self.assertEqual(self.run_json("-C", "project", "update", "yup")["data"]["updated"], [])
-        self.assertEqual(self.package("acme_gain")["commit"], first)
+        assert self.run_json("-C", "project", "update", "yup")["data"]["updated"] == []
+        assert self.package("acme_gain")["commit"] == first
 
         result = self.run_tool("-C", "project", "update", "acme_gain")
-        self.assertEqual(result.stdout, f"Updated acme_gain 1.2.3 ({first[:7]}) to 1.3.0 ({second[:7]})\n")
-        self.assertEqual((self.package("acme_gain")["commit"], self.package("acme_gain")["version"]), (second, "1.3.0"))
+        assert result.stdout == f"Updated acme_gain 1.2.3 ({first[:7]}) to 1.3.0 ({second[:7]})\n"
+        assert (self.package("acme_gain")["commit"], self.package("acme_gain")["version"]) == (second, "1.3.0")
 
     def test_update_moves_the_framework_to_the_newest_release_of_its_range(self):
         repository, commits = self.make_releases()
@@ -1247,19 +1245,19 @@ class ProjectTests(ProjectTestCase):
         self.sync(env=environment)
         self.write_manifest(framework='version: "^9.0"')
         self.sync(env=environment)
-        self.assertEqual(self.lock()["yup"]["version"], "9.0.0")
+        assert self.lock()["yup"]["version"] == "9.0.0"
 
         result = self.run_tool("-C", "project", "update", "yup", "--json", env=environment)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(json.loads(result.stdout)["data"]["updated"], [{"name": "yup", "from": "9.0.0", "to": "9.1.0", "commit": commits["9.1.0"]}])
-        self.assertEqual(self.lock()["yup"]["commit"], commits["9.1.0"])
+        assert result.returncode == 0, result.stdout
+        assert json.loads(result.stdout)["data"]["updated"] == [{"name": "yup", "from": "9.0.0", "to": "9.1.0", "commit": commits["9.1.0"]}]
+        assert self.lock()["yup"]["commit"] == commits["9.1.0"]
 
     def test_update_refuses_what_is_not_a_dependency(self):
         self.write_manifest()
-        self.assertEqual(self.run_json("-C", "project", "update", "acme_gain", exit_code=10)["error"]["code"], "not_found")
+        assert self.run_json("-C", "project", "update", "acme_gain", exit_code=10)["error"]["code"] == "not_found"
 
 
-class NewTests(ProjectTestCase):
+class TestNew(ProjectWorkspace):
     """Projects created from a template that is a folder or a local repository."""
 
     TEMPLATE = """template: 1
@@ -1332,9 +1330,9 @@ dependencies:
 
     def new(self, *args, exit_code=0, env=None):
         result = self.run_tool("new", "--json", *args, env=env)
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def files(self, folder):
@@ -1344,97 +1342,97 @@ dependencies:
         self.make_template()
 
         document = self.new("Demo", "--template", "template", "--company", "My Company", "--bundle-id", "com.mycompany.demo", "--description", "A demo: with a colon")
-        self.assertEqual(document["command"], "new")
-        self.assertEqual(document["data"], {"root": str(self.root / "Demo"), "name": "Demo", "template": str(self.root / "template"), "variant": "app-plugin", "files": 9})
+        assert document["command"] == "new"
+        assert document["data"] == {"root": str(self.root / "Demo"), "name": "Demo", "template": str(self.root / "template"), "variant": "app-plugin", "files": 9}
 
         demo = self.root / "Demo"
-        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake", "notes/readme.txt",
-                                            "scripts/build.sh", "source/app/main.cpp", "source/plugin/plugin.cpp", "yup.lock", "yup.yaml"])
+        assert self.files(demo) == [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake", "notes/readme.txt",
+                                            "scripts/build.sh", "source/app/main.cpp", "source/plugin/plugin.cpp", "yup.lock", "yup.yaml"]
 
         manifest = (demo / "yup.yaml").read_text(encoding="utf-8")
-        self.assertIn('# What the project is\nproject:\n  name: Demo\n  version: 0.1.0\n  company: "My Company"\n', manifest)
-        self.assertIn("bundleId: com.mycompany.demo\n", manifest)
+        assert '# What the project is\nproject:\n  name: Demo\n  version: 0.1.0\n  company: "My Company"\n' in manifest
+        assert "bundleId: com.mycompany.demo\n" in manifest
 
         # What the template makes from those values, in its order
-        self.assertIn('app:\n  name: "Demo Application"\n', manifest)
-        self.assertIn('plugin:\n  code: Tmpl\n  name: "Demo Plugin"\n  label: "Demo Plugin by My Company"\n', manifest)
-        self.assertNotIn("missing", manifest)
-        self.assertIn('description: "A demo: with a colon"\n', manifest)
+        assert 'app:\n  name: "Demo Application"\n' in manifest
+        assert 'plugin:\n  code: Tmpl\n  name: "Demo Plugin"\n  label: "Demo Plugin by My Company"\n' in manifest
+        assert "missing" not in manifest
+        assert 'description: "A demo: with a colon"\n' in manifest
 
         lock = json.loads((demo / "yup.lock").read_text(encoding="utf-8"))
-        self.assertEqual([error.message for error in LOCK_SCHEMA.iter_errors(lock)], [])
-        self.assertEqual((lock["project"]["name"], lock["project"]["version"], lock["yup"]["version"]), ("Demo", "0.1.0", "9.1.0"))
-        self.assertTrue((demo / ".git").is_dir())
+        assert [error.message for error in LOCK_SCHEMA.iter_errors(lock)] == []
+        assert (lock["project"]["name"], lock["project"]["version"], lock["yup"]["version"]) == ("Demo", "0.1.0", "9.1.0")
+        assert (demo / ".git").is_dir()
 
     def test_new_replaces_the_names_of_the_template_in_text_and_nowhere_else(self):
         self.make_template()
         self.new("Demo", "--template", "template")
 
         demo = self.root / "Demo"
-        self.assertEqual((demo / "CMakeLists.txt").read_text(), "project (Demo) # by Template Company, TemplateUnknown\n")
-        self.assertEqual((demo / "source/app/main.cpp").read_text(), "// Demo\n")
-        self.assertEqual((demo / ".github/workflows/build.yml").read_text(), "name: Demo\n")
-        self.assertEqual((demo / "assets/logo.bin").read_bytes(), b"YupTemplate\x00\xff\xfe")
-        self.assertEqual((demo / "scripts/build.sh").read_text(), "#!/bin/sh\necho Demo\n")
+        assert (demo / "CMakeLists.txt").read_text() == "project (Demo) # by Template Company, TemplateUnknown\n"
+        assert (demo / "source/app/main.cpp").read_text() == "// Demo\n"
+        assert (demo / ".github/workflows/build.yml").read_text() == "name: Demo\n"
+        assert (demo / "assets/logo.bin").read_bytes() == b"YupTemplate\x00\xff\xfe"
+        assert (demo / "scripts/build.sh").read_text() == "#!/bin/sh\necho Demo\n"
 
         if os.name != "nt":
-            self.assertTrue(os.access(demo / "scripts/build.sh", os.X_OK))
+            assert os.access(demo / "scripts/build.sh", os.X_OK)
 
     def test_new_takes_a_variant_without_what_it_leaves_out(self):
         self.make_template()
         self.write("template/yup.yaml", self.MANIFEST.replace("path: ../framework", f"path: {self.framework.as_posix()}"))
 
         document = self.new("Demo", "--template", "template", "--variant", "app", "--dir", "somewhere/else")
-        self.assertEqual((document["data"]["variant"], document["data"]["root"]), ("app", str(self.root / "somewhere/else")))
+        assert (document["data"]["variant"], document["data"]["root"]) == ("app", str(self.root / "somewhere/else"))
 
         demo = self.root / "somewhere/else"
-        self.assertEqual(self.files(demo), [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
-                                            "scripts/build.sh", "source/app/main.cpp", "yup.lock", "yup.yaml"])
-        self.assertNotIn("plugin", (demo / "yup.yaml").read_text())
-        self.assertIn('app:\n  name: "Demo Application"\n', (demo / "yup.yaml").read_text())
-        self.assertNotIn("plugin", json.loads((demo / "yup.lock").read_text()))
+        assert self.files(demo) == [".github/workflows/build.yml", "AGENTS.md", "CMakeLists.txt", "assets/logo.bin", "cmake/yup_bootstrap.cmake",
+                                            "scripts/build.sh", "source/app/main.cpp", "yup.lock", "yup.yaml"]
+        assert "plugin" not in (demo / "yup.yaml").read_text()
+        assert 'app:\n  name: "Demo Application"\n' in (demo / "yup.yaml").read_text()
+        assert "plugin" not in json.loads((demo / "yup.lock").read_text())
 
     def test_new_tells_agents_how_to_work_on_the_project_unless_the_template_does(self):
         self.make_template()
         self.new("Demo", "--template", "template", "--no-sync")
 
         agents = (self.root / "Demo/AGENTS.md").read_text(encoding="utf-8")
-        self.assertTrue(agents.startswith("# AGENTS.md\n\nDemo is a YUP project"))
-        self.assertNotIn("\r", agents)
+        assert agents.startswith("# AGENTS.md\n\nDemo is a YUP project")
+        assert "\r" not in agents
 
         # Every command it names is one the tool has
         commands = {command["name"] for command in self.run_json("help")["data"]["commands"]}
         named = set(re.findall(r"`yup ([a-z]+)", agents))
-        self.assertGreater(len(named), 8)
-        self.assertEqual(named - commands, set())
+        assert len(named) > 8
+        assert named - commands == set()
 
         self.write("template/AGENTS.md", "Rules of YupTemplate\n")
         document = self.new("Other", "--template", "template", "--no-sync")
-        self.assertEqual(document["data"]["files"], 9)
-        self.assertEqual((self.root / "Other/AGENTS.md").read_text(), "Rules of Other\n")
+        assert document["data"]["files"] == 9
+        assert (self.root / "Other/AGENTS.md").read_text() == "Rules of Other\n"
 
     def test_new_without_git_nor_sync_only_copies(self):
         self.make_template()
         self.new("Demo", "--template", "template", "--no-git", "--no-sync")
 
         demo = self.root / "Demo"
-        self.assertFalse((demo / ".git").exists())
-        self.assertFalse((demo / "yup.lock").exists())
-        self.assertFalse((demo / ".yup").exists())
-        self.assertIn("name: Demo\n", (demo / "yup.yaml").read_text())
+        assert not (demo / ".git").exists()
+        assert not (demo / "yup.lock").exists()
+        assert not (demo / ".yup").exists()
+        assert "name: Demo\n" in (demo / "yup.yaml").read_text()
 
     def test_new_pins_the_framework_it_is_given(self):
         repository, commits = self.make_releases()
         self.make_template()
 
         self.new("Ranged", "--template", "template", "--yup", "^9.0", env={"YUP_REPOSITORY": str(repository)})
-        self.assertIn('yup:\n  version: "^9.0"\n\n', (self.root / "Ranged/yup.yaml").read_text())
-        self.assertEqual(json.loads((self.root / "Ranged/yup.lock").read_text())["yup"]["commit"], commits["9.1.0"])
+        assert 'yup:\n  version: "^9.0"\n\n' in (self.root / "Ranged/yup.yaml").read_text()
+        assert json.loads((self.root / "Ranged/yup.lock").read_text())["yup"]["commit"] == commits["9.1.0"]
 
         self.make_framework("other", "9.4.0")
         self.new("Local", "--template", "template", "--yup", "other", "--dir", "nested/local")
-        self.assertIn('yup:\n  path: "../../other"\n\n', (self.root / "nested/local/yup.yaml").read_text())
-        self.assertEqual(json.loads((self.root / "nested/local/yup.lock").read_text())["yup"]["version"], "9.4.0")
+        assert 'yup:\n  path: "../../other"\n\n' in (self.root / "nested/local/yup.yaml").read_text()
+        assert json.loads((self.root / "nested/local/yup.lock").read_text())["yup"]["version"] == "9.4.0"
 
     def test_new_fetches_the_template_made_for_the_framework(self):
         templates = self.make_template("templates")
@@ -1448,56 +1446,56 @@ dependencies:
 
         # The branch of the major version of the framework, when it is known
         document = self.new("Nine", "--template", "app", "--yup", "framework", env=environment)
-        self.assertEqual((document["data"]["template"], document["data"]["variant"]), (templates.as_uri(), "app"))
-        self.assertTrue((self.root / "Nine/only-for-9.txt").exists())
-        self.assertFalse((self.root / "Nine/source/plugin").exists())
+        assert (document["data"]["template"], document["data"]["variant"]) == (templates.as_uri(), "app")
+        assert (self.root / "Nine/only-for-9.txt").exists()
+        assert not (self.root / "Nine/source/plugin").exists()
 
         # The default branch otherwise
         self.new("Default", env=environment)
-        self.assertFalse((self.root / "Default/only-for-9.txt").exists())
-        self.assertTrue((self.root / "Default/source/plugin/plugin.cpp").exists())
+        assert not (self.root / "Default/only-for-9.txt").exists()
+        assert (self.root / "Default/source/plugin/plugin.cpp").exists()
 
         # A repository and a reference that are given
         self.new("Given", "--template", templates.as_uri() + "#yup-9", "--variant", "app")
-        self.assertTrue((self.root / "Given/only-for-9.txt").exists())
+        assert (self.root / "Given/only-for-9.txt").exists()
         self.new("Tagged", "--template", templates.as_uri() + "#first")
-        self.assertFalse((self.root / "Tagged/only-for-9.txt").exists())
+        assert not (self.root / "Tagged/only-for-9.txt").exists()
 
         document = self.new("Missing", "--template", templates.as_uri() + "#nowhere", exit_code=10)
-        self.assertEqual(document["error"]["code"], "not_found")
-        self.assertEqual(self.new("Offline", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
+        assert document["error"]["code"] == "not_found"
+        assert self.new("Offline", "--offline", env=environment, exit_code=5)["error"]["code"] == "network"
 
     def test_new_dry_run_tells_without_writing(self):
         self.make_template()
 
         document = self.new("Demo", "--template", "template", "--dry-run")
-        self.assertEqual((document["data"]["variant"], document["data"]["files"]), ("app-plugin", 9))
-        self.assertFalse((self.root / "Demo").exists())
+        assert (document["data"]["variant"], document["data"]["files"]) == ("app-plugin", 9)
+        assert not (self.root / "Demo").exists()
 
     def test_new_leaves_nothing_when_the_project_cannot_be_locked(self):
         self.make_template(manifest=self.MANIFEST + "  yup_missing:\n")
 
         document = self.new("Demo", "--template", "template", exit_code=4)
-        self.assertEqual(document["error"]["code"], "resolution_failed")
-        self.assertFalse((self.root / "Demo").exists())
+        assert document["error"]["code"] == "resolution_failed"
+        assert not (self.root / "Demo").exists()
 
     def test_new_refuses_a_template_that_is_not_one(self):
         self.make_template()
-        self.assertEqual(self.new("Demo", "--template", "template", "--variant", "console", exit_code=10)["error"]["hint"], "it has app-plugin, app")
+        assert self.new("Demo", "--template", "template", "--variant", "console", exit_code=10)["error"]["hint"] == "it has app-plugin, app"
 
         (self.root / "template/template.yaml").unlink()
-        self.assertEqual(self.new("Demo", "--template", "template", exit_code=10)["error"]["code"], "not_found")
+        assert self.new("Demo", "--template", "template", exit_code=10)["error"]["code"] == "not_found"
 
         self.write("template/template.yaml", "template: 2\nvariants:\n  app:\n    summary: An application\n")
-        self.assertEqual(self.new("Demo", "--template", "template", exit_code=3)["error"]["code"], "manifest_invalid")
+        assert self.new("Demo", "--template", "template", exit_code=3)["error"]["code"] == "manifest_invalid"
 
         self.write("template/template.yaml", "template: 1\nvariants:\n  app:\n    summary: An application\n    root: ../framework\n")
-        self.assertEqual(self.new("Demo", "--template", "template", exit_code=3)["error"]["code"], "manifest_invalid")
+        assert self.new("Demo", "--template", "template", exit_code=3)["error"]["code"] == "manifest_invalid"
 
         self.write("template/template.yaml", self.TEMPLATE)
         self.write("template/yup.yaml", self.MANIFEST.replace("version: 3.4.5", "version: 3.4.5\n  unknown: 1"))
-        self.assertIn("unknown", " ".join(self.new("Demo", "--template", "template", exit_code=3)["error"]["details"]["problems"]))
-        self.assertFalse((self.root / "Demo").exists())
+        assert "unknown" in " ".join(self.new("Demo", "--template", "template", exit_code=3)["error"]["details"]["problems"])
+        assert not (self.root / "Demo").exists()
 
     def test_new_refuses_what_makes_no_sense(self):
         self.make_template()
@@ -1505,21 +1503,21 @@ dependencies:
 
         for arguments in ([], ["One", "Two"], ["taken", "--template", "template"], ["Demo", "--template"], ["Demo", "--template", "template", "--yup", "not a range"],
                           ["Demo", "--template", "app", "--variant", "plugin"]):
-            self.assertEqual(self.new(*arguments, exit_code=2)["error"]["code"], "usage", arguments)
+            assert self.new(*arguments, exit_code=2)["error"]["code"] == "usage", arguments
 
-        self.assertEqual(self.files(self.root / "taken"), ["file.txt"])
-        self.assertFalse((self.root / "Demo").exists())
+        assert self.files(self.root / "taken") == ["file.txt"]
+        assert not (self.root / "Demo").exists()
 
 
-class RegistryTestCase(ProjectTestCase):
+class RegistryWorkspace(ProjectWorkspace):
     """A registry with a vendor, a module in a repository of its author and a module hosted in the registry.
 
     Sources are local repositories that git reaches through https://git.example/, and the releases of
     the framework are the ones of a local repository: nothing uses the network.
     """
 
-    def setUp(self):
-        super().setUp()
+    @pytest.fixture(autouse=True)
+    def registry_workspace(self, project_workspace):
         self.releases, self.release_commits = self.make_releases()
         self.market = self.root / "market"
         self.environment = {
@@ -1563,33 +1561,33 @@ class RegistryTestCase(ProjectTestCase):
 
     def validate(self, *args, exit_code=0, env=None):
         result = self.run_tool("registry", "validate", "market", "--json", *args, env={**self.environment, **(env or {})})
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def problems(self, *args):
         document = self.validate(*args, exit_code=12)
-        self.assertEqual(document["error"]["code"], "validation_failed")
+        assert document["error"]["code"] == "validation_failed"
         return document["error"]["details"]["problems"]
 
 
-class RegistryTests(RegistryTestCase):
+class TestRegistry(RegistryWorkspace):
     # ==== registry validate: the whole registry
 
     def test_validate_accepts_a_registry_and_checks_every_source(self):
         document = self.validate()
-        self.assertEqual(document["command"], "registry validate")
-        self.assertEqual(document["warnings"], [])
-        self.assertEqual(document["data"], {"root": str(self.market), "vendors": 1, "modules": 2, "versions": 2, "verified": ["acme_core 0.9.0", "acme_gain 1.2.3"]})
+        assert document["command"] == "registry validate"
+        assert document["warnings"] == []
+        assert document["data"] == {"root": str(self.market), "vendors": 1, "modules": 2, "versions": 2, "verified": ["acme_core 0.9.0", "acme_gain 1.2.3"]}
 
         result = self.run_tool("-C", "market", "registry", "validate", env=self.environment)
-        self.assertEqual(result.stdout, "The registry is valid: 1 vendor, 2 modules, 2 versions\nChecked the sources of acme_core 0.9.0, acme_gain 1.2.3\n")
+        assert result.stdout == "The registry is valid: 1 vendor, 2 modules, 2 versions\nChecked the sources of acme_core 0.9.0, acme_gain 1.2.3\n"
 
     def test_validate_offline_checks_the_files_and_tells_what_it_left_out(self):
         document = self.validate("--offline", env={"YUP_REPOSITORY": "nowhere"})
-        self.assertEqual(document["data"]["verified"], [])
-        self.assertEqual([warning["code"] for warning in document["warnings"]], ["not_fetched"])
+        assert document["data"]["verified"] == []
+        assert [warning["code"] for warning in document["warnings"]] == ["not_fetched"]
 
     def test_validate_tells_what_is_wrong_in_the_files(self):
         self.write("market/registry/vendors/acme.yaml", "name: Acme Audio\nowners: [-octocat]\nwebsite: https://acme.example\n")
@@ -1642,10 +1640,10 @@ class RegistryTests(RegistryTestCase):
 
         problems = self.problems("--offline")
         where = "registry/modules/acme_gain/module.yaml: images."
-        self.assertEqual(sorted(problems), [where + "cover: images/cover.jpg is over 512 KB",
+        assert sorted(problems) == [where + "cover: images/cover.jpg is over 512 KB",
                                             where + "icon: images/icon.png must be a square PNG of 256 pixels or more",
                                             where + "screenshots must be a .png or a .jpg file of images/",
-                                            where + "screenshots: images/one.png does not exist"])
+                                            where + "screenshots: images/one.png does not exist"]
 
         (images / "icon.png").write_bytes(png(256))
         (images / "cover.jpg").write_bytes(bytes(1024))
@@ -1658,10 +1656,10 @@ class RegistryTests(RegistryTestCase):
         # What the entry says and the source does not
         self.write_version("acme_gain", "1.2.4", self.gain_commit, "sha256-" + "0" * 64, license="MIT", dependencies="  yup_core:\n  yup_gui:\n")
         problems = self.problems()
-        self.assertEqual(sorted(problems), [version + "1.2.4.yaml: the source depends on acme_core, yup_core",
+        assert sorted(problems) == [version + "1.2.4.yaml: the source depends on acme_core, yup_core",
                                             version + "1.2.4.yaml: the source has the license ISC",
                                             version + "1.2.4.yaml: the source has the tree hash " + self.gain_hash,
-                                            version + "1.2.4.yaml: the source is the version 1.2.3"])
+                                            version + "1.2.4.yaml: the source is the version 1.2.3"]
 
         # A source that is not a module ready to publish, one that is not there, and what the framework lacks
         source = self.root / "sources/acme_gain.git"
@@ -1690,14 +1688,14 @@ class RegistryTests(RegistryTestCase):
         self.write_module("market/hosted/acme_core", "acme_core", "0.9.1")
         self.write("market/hosted/acme_core/extra.h", "struct Extra {};\n")
         self.write_version("acme_core", "0.9.1", None, tree_hash(self.market / "hosted/acme_core"))
-        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+        assert self.validate()["data"]["verified"] == ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"]
 
         self.commit(self.market, "acme_core 0.9.1")
-        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+        assert self.validate()["data"]["verified"] == ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"]
 
         self.write("market/hosted/acme_core/extra.h", "struct Changed {};\n")
         self.commit(self.market, "a change without a version")
-        self.assertEqual(self.validate()["data"]["verified"], ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"])
+        assert self.validate()["data"]["verified"] == ["acme_core 0.9.1", "acme_core 0.9.0", "acme_gain 1.2.3"]
 
     # ==== registry validate: a change
 
@@ -1712,20 +1710,20 @@ class RegistryTests(RegistryTestCase):
         # Before and after it is committed, and whatever the case of the login
         for author in ("octocat", "Mona"):
             document = self.validate("--base", "main", "--author", author)
-            self.assertEqual(document["data"]["verified"], ["acme_gain 1.3.0"])
-            self.assertEqual(document["data"]["builds"], [{"module": "acme_gain", "version": "1.3.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"],
+            assert document["data"]["verified"] == ["acme_gain 1.3.0"]
+            assert document["data"]["builds"] == [{"module": "acme_gain", "version": "1.3.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"],
                                                            "source": {"git": "https://git.example/acme_gain.git", "commit": commit, "subdir": "."},
-                                                           "previous": {"version": "1.2.3", "git": "https://git.example/acme_gain.git", "commit": self.gain_commit}}])
-            self.assertEqual(document["data"]["change"], {"base": self.git(self.market, "rev-parse", "main"), "vendors": ["acme"], "newVendors": [], "newModules": [],
+                                                           "previous": {"version": "1.2.3", "git": "https://git.example/acme_gain.git", "commit": self.gain_commit}}]
+            assert document["data"]["change"] == {"base": self.git(self.market, "rev-parse", "main"), "vendors": ["acme"], "newVendors": [], "newModules": [],
                                                            "newVersions": [{"module": "acme_gain", "version": "1.3.0"}], "yanked": [], "outside": [],
-                                                           "needsMaintainer": True, "reasons": ["a new version: acme_gain 1.3.0"]})
+                                                           "needsMaintainer": True, "reasons": ["a new version: acme_gain 1.3.0"]}
             self.commit(self.market, "acme_gain 1.3.0") if author == "octocat" else None
 
         document = self.validate("--base", "main", "--author", "stranger")
-        self.assertEqual(document["data"]["change"]["reasons"], ["a new version: acme_gain 1.3.0", "stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
+        assert document["data"]["change"]["reasons"] == ["a new version: acme_gain 1.3.0", "stranger is neither an owner of the vendor nor a maintainer of every module that changes"]
 
         text = self.run_tool("registry", "validate", "market", "--base", "main", "--author", "octocat", env=self.environment).stdout
-        self.assertTrue(text.endswith("Checked the sources of acme_gain 1.3.0\nThe change needs the approval of a maintainer, who looks at:\n  a new version: acme_gain 1.3.0\n"), text)
+        assert text.endswith("Checked the sources of acme_gain 1.3.0\nThe change needs the approval of a maintainer, who looks at:\n  a new version: acme_gain 1.3.0\n"), text
 
     def test_validate_never_lets_a_published_version_change(self):
         self.branch()
@@ -1734,8 +1732,8 @@ class RegistryTests(RegistryTestCase):
 
         path.write_text(published + "yanked: It crashes\n")
         document = self.validate("--base", "main", "--author", "mona")
-        self.assertEqual(document["data"]["change"]["yanked"], [{"module": "acme_gain", "version": "1.2.3"}])
-        self.assertEqual((document["data"]["verified"], document["data"]["change"]["reasons"]), ([], ["whether acme_gain 1.2.3 is yanked changes"]))
+        assert document["data"]["change"]["yanked"] == [{"module": "acme_gain", "version": "1.2.3"}]
+        assert (document["data"]["verified"], document["data"]["change"]["reasons"]) == ([], ["whether acme_gain 1.2.3 is yanked changes"])
 
         path.write_text(published.replace("license: ISC", "license: MIT"))
         self.assert_problem(self.problems("--base", "main"), "registry/modules/acme_gain/versions/1.2.3.yaml: a published version never changes, except for yanked")
@@ -1762,14 +1760,14 @@ class RegistryTests(RegistryTestCase):
 
         document = self.validate("--base", "main", "--author", "stranger")
         change = document["data"]["change"]
-        self.assertEqual((change["newModules"], change["outside"], change["needsMaintainer"]), (["acme_delay"], [".github/workflows/build.yml"], True))
-        self.assertEqual(document["data"]["builds"], [{"module": "acme_delay", "version": "1.0.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"], "hosted": True}])
-        self.assertEqual(change["reasons"], ["the owners of acme change",
+        assert (change["newModules"], change["outside"], change["needsMaintainer"]) == (["acme_delay"], [".github/workflows/build.yml"], True)
+        assert document["data"]["builds"] == [{"module": "acme_delay", "version": "1.0.0", "platforms": ["mac", "windows", "linux"], "yup": ["9.0.0", "10.0.0"], "hosted": True}]
+        assert change["reasons"] == ["the owners of acme change",
                                              "a new module: acme_delay",
                                              "a new version: acme_delay 1.0.0",
                                              "the first version of acme_delay with CMake code",
                                              "changes outside registry/ and hosted/: .github/workflows/build.yml",
-                                             "stranger is neither an owner of the vendor nor a maintainer of every module that changes"])
+                                             "stranger is neither an owner of the vendor nor a maintainer of every module that changes"]
 
     def test_validate_keeps_a_change_inside_one_vendor(self):
         self.branch()
@@ -1777,33 +1775,33 @@ class RegistryTests(RegistryTestCase):
         self.write("market/registry/modules/acme_gain/README.md", "# Taken over\n")
 
         problems = self.problems("--base", "main", "--author", "stranger", "--offline")
-        self.assertEqual(problems, ["the change touches the entries of more than one vendor: acme, other"])
+        assert problems == ["the change touches the entries of more than one vendor: acme, other"]
 
         self.git(self.market, "checkout", "--quiet", "--", "registry/modules/acme_gain/README.md")
         change = self.validate("--base", "main", "--author", "stranger", "--offline")["data"]["change"]
-        self.assertEqual((change["newVendors"], change["reasons"][0]), (["other"], "a new vendor: other"))
+        assert (change["newVendors"], change["reasons"][0]) == (["other"], "a new vendor: other")
 
     def test_validate_refuses_what_makes_no_sense(self):
-        self.assertEqual(self.validate("--author", "octocat", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.validate("--base", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.validate("--base", "nowhere", exit_code=10)["error"]["code"], "not_found")
-        self.assertEqual(self.run_json("registry", "validate", "missing", exit_code=10)["error"]["code"], "not_found")
+        assert self.validate("--author", "octocat", exit_code=2)["error"]["code"] == "usage"
+        assert self.validate("--base", exit_code=2)["error"]["code"] == "usage"
+        assert self.validate("--base", "nowhere", exit_code=10)["error"]["code"] == "not_found"
+        assert self.run_json("registry", "validate", "missing", exit_code=10)["error"]["code"] == "not_found"
         self.assert_problem(self.run_json("registry", "validate", "framework", exit_code=12)["error"]["details"]["problems"], "is not a registry")
 
 
-class IndexTests(RegistryTestCase):
+class TestIndex(RegistryWorkspace):
     SCHEMAS = {name: load_schema(f"index-{name}-v1") for name in ("config", "modules", "module", "yup")}
 
     def build_index(self, *args, exit_code=0, repository=("--repository", "https://git.example/market.git")):
         result = self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--json", *repository, *args, env=self.environment)
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def read(self, path, schema):
         document = json.loads((self.root / "site/index/v1" / path).read_text(encoding="utf-8"))
-        self.assertEqual([error.message for error in self.SCHEMAS[schema].iter_errors(document)], [], path)
+        assert [error.message for error in self.SCHEMAS[schema].iter_errors(document)] == [], path
         return document
 
     def test_build_index_writes_what_the_tool_and_the_website_read(self):
@@ -1811,38 +1809,38 @@ class IndexTests(RegistryTestCase):
         today = self.git(self.market, "log", "-1", "--format=%cs")
 
         document = self.build_index("--website", "https://market.example/")
-        self.assertEqual(document["data"], {"output": str(self.root / "site/index/v1"), "modules": 2, "versions": 2, "releases": 3})
+        assert document["data"] == {"output": str(self.root / "site/index/v1"), "modules": 2, "versions": 2, "releases": 3}
 
         config = self.read("config.json", "config")
-        self.assertEqual({key: config[key] for key in ("index", "name", "repository", "website")},
+        assert {key: config[key] for key in ("index", "name", "repository", "website")} == (
                          {"index": 1, "name": "market", "repository": "https://git.example/market.git", "website": "https://market.example/"})
 
         modules = self.read("modules.json", "modules")["modules"]
-        self.assertEqual(modules[1], {"name": "acme_gain", "vendor": "acme", "summary": "A gain stage", "categories": ["dsp"], "keywords": ["gain"], "latest": "1.2.3",
-                                      "yup": ">=9.0", "platforms": ["mac", "windows", "linux"], "license": "ISC", "updated": today})
-        self.assertEqual([module["name"] for module in modules], ["acme_core", "acme_gain"])
+        assert modules[1] == {"name": "acme_gain", "vendor": "acme", "summary": "A gain stage", "categories": ["dsp"], "keywords": ["gain"], "latest": "1.2.3",
+                                      "yup": ">=9.0", "platforms": ["mac", "windows", "linux"], "license": "ISC", "updated": today}
+        assert [module["name"] for module in modules] == ["acme_core", "acme_gain"]
 
         gain = self.read("modules/acme_gain.json", "module")
-        self.assertEqual(gain["vendor"], {"id": "acme", "name": "Acme Audio", "url": "https://acme.example"})
-        self.assertEqual((gain["latest"], gain["links"], gain["maintainers"], gain["readme"]), ("1.2.3", {"repository": "https://git.example/acme_gain"}, ["octocat", "mona"], "assets/acme_gain/README.md"))
-        self.assertEqual(gain["versions"], [{"version": "1.2.3", "published": today,
+        assert gain["vendor"] == {"id": "acme", "name": "Acme Audio", "url": "https://acme.example"}
+        assert (gain["latest"], gain["links"], gain["maintainers"], gain["readme"]) == ("1.2.3", {"repository": "https://git.example/acme_gain"}, ["octocat", "mona"], "assets/acme_gain/README.md")
+        assert gain["versions"] == [{"version": "1.2.3", "published": today,
                                              "source": {"git": "https://git.example/acme_gain.git", "commit": self.gain_commit, "subdir": "."},
                                              "treeHash": self.gain_hash, "license": "ISC", "yup": ">=9.0", "dependencies": {"yup_core": None, "acme_core": "^0.9"},
-                                             "platforms": {"declared": ["mac", "windows", "linux"], "verified": {}}}])
-        self.assertEqual((self.root / "site/index/v1/assets/acme_gain/README.md").read_text(), "# Acme gain\n")
+                                             "platforms": {"declared": ["mac", "windows", "linux"], "verified": {}}}]
+        assert (self.root / "site/index/v1/assets/acme_gain/README.md").read_text() == "# Acme gain\n"
 
         # Hosted sources are a folder of the registry, at the commit that published the version
         core = self.read("modules/acme_core.json", "module")
-        self.assertEqual(core["versions"][0]["source"], {"git": "https://git.example/market.git", "commit": added, "subdir": "hosted/acme_core"})
+        assert core["versions"][0]["source"] == {"git": "https://git.example/market.git", "commit": added, "subdir": "hosted/acme_core"}
 
         framework = self.read("yup.json", "yup")
-        self.assertEqual(framework["repository"], str(self.releases))
-        self.assertEqual([(release["version"], release["tag"], release["commit"]) for release in framework["releases"]],
+        assert framework["repository"] == str(self.releases)
+        assert [(release["version"], release["tag"], release["commit"]) for release in framework["releases"]] == (
                          [(version, f"v{version}", self.release_commits[version]) for version in ("10.0.0", "9.1.0", "9.0.0")])
-        self.assertEqual(framework["releases"][0]["modules"], ["yup_core", "yup_gui", "zlib"])
+        assert framework["releases"][0]["modules"] == ["yup_core", "yup_gui", "zlib"]
 
         text = self.run_tool("registry", "build-index", "market", "--output", "site/index/v1", "--repository", "https://git.example/market.git", env=self.environment).stdout
-        self.assertEqual(text, f"Wrote the index of 2 modules and 2 versions to {self.root / 'site/index/v1'}\n")
+        assert text == f"Wrote the index of 2 modules and 2 versions to {self.root / 'site/index/v1'}\n"
 
     def test_build_index_copies_the_images_and_tells_the_icon_in_the_list(self):
         images = self.market / "registry/modules/acme_gain/images"
@@ -1855,11 +1853,11 @@ class IndexTests(RegistryTestCase):
 
         self.build_index()
         modules = {module["name"]: module for module in self.read("modules.json", "modules")["modules"]}
-        self.assertEqual(modules["acme_gain"]["icon"], "assets/acme_gain/icon.png")
-        self.assertNotIn("icon", modules["acme_core"])
-        self.assertEqual(self.read("modules/acme_gain.json", "module")["images"], {"icon": "assets/acme_gain/icon.png", "cover": "assets/acme_gain/cover.jpg"})
-        self.assertEqual((self.root / "site/index/v1/assets/acme_gain/icon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
-        self.assertTrue((self.root / "site/index/v1/assets/acme_gain/cover.jpg").exists())
+        assert modules["acme_gain"]["icon"] == "assets/acme_gain/icon.png"
+        assert "icon" not in modules["acme_core"]
+        assert self.read("modules/acme_gain.json", "module")["images"] == {"icon": "assets/acme_gain/icon.png", "cover": "assets/acme_gain/cover.jpg"}
+        assert (self.root / "site/index/v1/assets/acme_gain/icon.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        assert (self.root / "site/index/v1/assets/acme_gain/cover.jpg").exists()
 
     def test_build_index_keeps_every_version_and_tells_the_latest_that_can_be_used(self):
         published = self.git(self.market, "rev-parse", "HEAD")
@@ -1879,57 +1877,57 @@ class IndexTests(RegistryTestCase):
         self.write("site/index/v1/modules/acme_stale.json", "{}")
         self.write("site/index/v1/config.json", "{}")
 
-        self.assertEqual(self.build_index()["data"]["versions"], 4)
+        assert self.build_index()["data"]["versions"] == 4
 
         modules = self.read("modules.json", "modules")["modules"]
-        self.assertEqual([(module["name"], module["latest"]) for module in modules], [("acme_core", "0.9.0")])
+        assert [(module["name"], module["latest"]) for module in modules] == [("acme_core", "0.9.0")]
 
         core = self.read("modules/acme_core.json", "module")
-        self.assertEqual([(version["version"], version["source"]["commit"], version.get("yanked")) for version in core["versions"]],
+        assert [(version["version"], version["source"]["commit"], version.get("yanked")) for version in core["versions"]] == (
                          [("1.1.0-beta.1", second, None), ("1.0.0", second, "It crashes"), ("0.9.0", published, None)])
-        self.assertEqual(core["versions"][2]["platforms"]["verified"], {"mac": ["9.1.0"], "linux": ["9.1.0", "10.0.0"]})
+        assert core["versions"][2]["platforms"]["verified"] == {"mac": ["9.1.0"], "linux": ["9.1.0", "10.0.0"]}
 
         gain = self.read("modules/acme_gain.json", "module")
-        self.assertEqual((gain.get("latest"), gain["deprecated"], gain["versions"][0]["yanked"]), (None, "Use acme_core", "Use acme_core"))
-        self.assertFalse((self.root / "site/index/v1/modules/acme_stale.json").exists())
+        assert (gain.get("latest"), gain["deprecated"], gain["versions"][0]["yanked"]) == (None, "Use acme_core", "Use acme_core")
+        assert not (self.root / "site/index/v1/modules/acme_stale.json").exists()
 
     def test_build_index_is_built_from_a_registry_that_is_valid_and_committed(self):
         commit, tree = self.make_source("acme_gain", "1.3.0", "yup_core acme_core")
         self.write_version("acme_gain", "1.3.0", commit, tree, dependencies="  yup_core:\n  acme_core: ^0.9\n")
 
         problems = self.build_index(exit_code=12)["error"]["details"]["problems"]
-        self.assertEqual(problems, ["registry/modules/acme_gain/versions/1.3.0.yaml: the version is not committed, and the index is built from the history of the registry"])
+        assert problems == ["registry/modules/acme_gain/versions/1.3.0.yaml: the version is not committed, and the index is built from the history of the registry"]
 
         self.write("market/registry/modules/acme_gain/module.yaml", "name: acme_gain\n")
         self.assert_problem(self.build_index(exit_code=12)["error"]["details"]["problems"], "registry/modules/acme_gain/module.yaml: summary is missing")
-        self.assertFalse((self.root / "site").exists())
+        assert not (self.root / "site").exists()
 
     def test_build_index_refuses_what_makes_no_sense(self):
-        self.assertEqual(self.build_index(repository=(), exit_code=2)["error"]["hint"], "--repository <url> tells where the registry is cloned from")
+        assert self.build_index(repository=(), exit_code=2)["error"]["hint"] == "--repository <url> tells where the registry is cloned from"
 
         # The remote of the registry is where it is cloned from, as anyone can fetch it
         self.git(self.market, "remote", "add", "origin", "git@git.example:acme/market.git")
         self.build_index(repository=())
-        self.assertEqual(self.read("config.json", "config")["repository"], "https://git.example/acme/market.git")
-        self.assertEqual(self.read("modules/acme_core.json", "module")["versions"][0]["source"]["git"], "https://git.example/acme/market.git")
+        assert self.read("config.json", "config")["repository"] == "https://git.example/acme/market.git"
+        assert self.read("modules/acme_core.json", "module")["versions"][0]["source"]["git"] == "https://git.example/acme/market.git"
         shutil.rmtree(self.root / "site")
-        self.assertEqual(self.build_index("--offline", exit_code=5)["error"]["code"], "network")
-        self.assertEqual(self.run_json("registry", "build-index", "market", exit_code=2)["error"]["code"], "usage")
+        assert self.build_index("--offline", exit_code=5)["error"]["code"] == "network"
+        assert self.run_json("registry", "build-index", "market", exit_code=2)["error"]["code"] == "usage"
 
         self.write("site/index/v1/notes.txt", "mine\n")
-        self.assertIn("is not empty and is not an index", self.build_index(exit_code=2)["error"]["message"])
-        self.assertEqual((self.root / "site/index/v1/notes.txt").read_text(), "mine\n")
+        assert "is not empty and is not an index" in self.build_index(exit_code=2)["error"]["message"]
+        assert (self.root / "site/index/v1/notes.txt").read_text() == "mine\n"
 
 
-class ResolverTests(RegistryTestCase):
+class TestResolver(RegistryWorkspace):
     """Projects that take their modules from the index of a registry.
 
     The registry has acme_core 0.9.0 and 1.0.0, and acme_gain 1.2.3 (needs acme_core ^0.9), 1.3.0 (needs
     acme_core ^1.0) and 2.0.0, which needs a framework newer than the one of the project.
     """
 
-    def setUp(self):
-        super().setUp()
+    @pytest.fixture(autouse=True)
+    def published_modules(self, registry_workspace):
         self.environment.update({
             "YUP_REGISTRY": str(self.root / "index"),
             "GIT_CONFIG_COUNT": "2",
@@ -1953,13 +1951,13 @@ class ResolverTests(RegistryTestCase):
     def build_index(self):
         self.commit(self.market, "a change")
         result = self.run_tool("registry", "build-index", "market", "--output", "index", "--repository", "https://git.example/market.git", env=self.environment)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        assert result.returncode == 0, result.stdout + result.stderr
 
     def tool(self, *args, exit_code=0, env=None):
         result = self.run_tool("-C", "project", *args, "--json", env={**self.environment, **(env or {})})
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def versions(self):
@@ -1967,70 +1965,70 @@ class ResolverTests(RegistryTestCase):
 
     def test_add_takes_the_newest_version_that_supports_the_framework(self):
         document = self.tool("add", "acme_gain")
-        self.assertEqual(document["data"], {"added": [{"name": "acme_gain", "version": "1.3.0", "isFramework": False}], "fetched": ["acme_core", "acme_gain"]})
-        self.assertEqual(document["warnings"], [])
+        assert document["data"] == {"added": [{"name": "acme_gain", "version": "1.3.0", "isFramework": False}], "fetched": ["acme_core", "acme_gain"]}
+        assert document["warnings"] == []
 
         # The manifest keeps to what is compatible with the version found, and the lock pins everything it needs
-        self.assertTrue((self.project / "yup.yaml").read_text().endswith('dependencies:\n  yup_gui:\n  acme_gain: "^1.3.0"\n'))
-        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.0"})
+        assert (self.project / "yup.yaml").read_text().endswith('dependencies:\n  yup_gui:\n  acme_gain: "^1.3.0"\n')
+        assert self.versions() == {"acme_core": "1.0.0", "acme_gain": "1.3.0"}
 
         gain = self.package("acme_gain")
-        self.assertEqual({key: gain[key] for key in ("source", "registry", "git", "subdir", "vendor", "dependencies")},
+        assert {key: gain[key] for key in ("source", "registry", "git", "subdir", "vendor", "dependencies")} == (
                          {"source": "registry", "registry": "default", "git": "https://git.example/acme_gain.git", "subdir": ".", "vendor": "acme", "dependencies": ["acme_core", "yup_core"]})
-        self.assertEqual(gain["treeHash"], tree_hash(self.project / ".yup/packages/acme_gain"))
+        assert gain["treeHash"] == tree_hash(self.project / ".yup/packages/acme_gain")
 
         core = self.package("acme_core")
-        self.assertEqual((core["git"], core["subdir"], core["commit"]), ("https://git.example/market.git", "hosted/acme_core", self.git(self.market, "rev-parse", "HEAD~1")))
-        self.assertEqual(self.lock()["dependencies"], ["yup_gui", "acme_gain"])
+        assert (core["git"], core["subdir"], core["commit"]) == ("https://git.example/market.git", "hosted/acme_core", self.git(self.market, "rev-parse", "HEAD~1"))
+        assert self.lock()["dependencies"] == ["yup_gui", "acme_gain"]
 
-        self.assertEqual(self.tool("list")["data"]["packages"][1]["registry"], "default")
-        self.assertIn("    |-- acme_core 1.0.0\n", self.run_tool("-C", "project", "tree").stdout)
+        assert self.tool("list")["data"]["packages"][1]["registry"] == "default"
+        assert "    |-- acme_core 1.0.0\n" in self.run_tool("-C", "project", "tree").stdout
 
     def test_add_takes_the_range_it_is_given(self):
         self.tool("add", "acme_gain@~1.2", "acme_core")
-        self.assertTrue((self.project / "yup.yaml").read_text().endswith('  acme_gain: "~1.2"\n  acme_core: "^0.9.0"\n'))
-        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+        assert (self.project / "yup.yaml").read_text().endswith('  acme_gain: "~1.2"\n  acme_core: "^0.9.0"\n')
+        assert self.versions() == {"acme_core": "0.9.0", "acme_gain": "1.2.3"}
 
     def test_sync_goes_back_to_older_versions_that_can_be_combined(self):
         self.write_manifest('  acme_gain:\n  acme_core: "^0.9"\n')
         self.tool("sync")
-        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+        assert self.versions() == {"acme_core": "0.9.0", "acme_gain": "1.2.3"}
 
     def test_sync_tells_the_ranges_that_cannot_be_combined_and_who_asks_for_them(self):
         self.write_manifest('  acme_gain: "^1.3"\n  acme_core: "^0.9"\n')
         error = self.tool("sync", exit_code=4)["error"]
-        self.assertEqual((error["code"], error["message"]), ("resolution_failed", "no version of acme_core is in ^0.9 (the project) and ^1.0 (acme_gain 1.3.0)"))
+        assert (error["code"], error["message"]) == ("resolution_failed", "no version of acme_core is in ^0.9 (the project) and ^1.0 (acme_gain 1.3.0)")
 
         self.write_manifest('  acme_gain: "^2.0"\n')
-        self.assertEqual(self.tool("sync", exit_code=4)["error"]["message"], "no version of acme_gain is in ^2.0 (the project), and supports YUP 9.1.0")
+        assert self.tool("sync", exit_code=4)["error"]["message"] == "no version of acme_gain is in ^2.0 (the project), and supports YUP 9.1.0"
 
         self.write_manifest("  acme_missing:\n")
         error = self.tool("sync", exit_code=4)["error"]
-        self.assertEqual(error["message"], f"acme_missing is neither a module of YUP 9.1.0 nor of the registry {self.root / 'index'}")
-        self.assertFalse((self.project / "yup.lock").exists())
+        assert error["message"] == f"acme_missing is neither a module of YUP 9.1.0 nor of the registry {self.root / 'index'}"
+        assert not (self.project / "yup.lock").exists()
 
     def test_add_changes_nothing_when_a_module_is_not_in_the_registry(self):
         manifest = (self.project / "yup.yaml").read_text()
-        self.assertEqual(self.tool("add", "acme_missing", exit_code=4)["error"]["code"], "resolution_failed")
-        self.assertEqual((self.project / "yup.yaml").read_text(), manifest)
+        assert self.tool("add", "acme_missing", exit_code=4)["error"]["code"] == "resolution_failed"
+        assert (self.project / "yup.yaml").read_text() == manifest
 
     def test_the_lock_keeps_its_versions_until_they_are_updated(self):
         self.tool("add", "acme_gain")
         commit, _ = self.publish("acme_gain", "1.3.1")
 
         # A manifest that is the same asks no registry, and one that changed keeps what it can
-        self.assertFalse(self.tool("sync", env={"YUP_REGISTRY": "nowhere"})["data"]["lockChanged"])
+        assert not self.tool("sync", env={"YUP_REGISTRY": "nowhere"})["data"]["lockChanged"]
         self.tool("sync", "--offline", env={"YUP_REGISTRY": "nowhere"})
         self.tool("set", "project.version", "0.4.0")
-        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+        assert self.versions()["acme_gain"] == "1.3.0"
 
         dry = self.tool("update", "--dry-run")
-        self.assertEqual([(moved["name"], moved["from"], moved["to"]) for moved in dry["data"]["updated"]], [("acme_gain", "1.3.0", "1.3.1")])
-        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+        assert [(moved["name"], moved["from"], moved["to"]) for moved in dry["data"]["updated"]] == [("acme_gain", "1.3.0", "1.3.1")]
+        assert self.versions()["acme_gain"] == "1.3.0"
 
         document = self.tool("update", "acme_gain")
-        self.assertEqual(document["data"]["updated"], [{"name": "acme_gain", "from": "1.3.0", "to": "1.3.1", "commit": commit}])
-        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.1"})
+        assert document["data"]["updated"] == [{"name": "acme_gain", "from": "1.3.0", "to": "1.3.1", "commit": commit}]
+        assert self.versions() == {"acme_core": "1.0.0", "acme_gain": "1.3.1"}
 
     def test_a_yanked_version_stays_in_a_lock_with_a_warning_and_is_never_chosen(self):
         self.tool("add", "acme_gain")
@@ -2039,13 +2037,13 @@ class ResolverTests(RegistryTestCase):
         self.build_index()
 
         document = self.tool("set", "project.version", "0.4.0")
-        self.assertEqual(document["warnings"], [{"code": "yanked", "message": "acme_gain 1.3.0 is yanked: It crashes"}])
-        self.assertEqual(self.versions()["acme_gain"], "1.3.0")
+        assert document["warnings"] == [{"code": "yanked", "message": "acme_gain 1.3.0 is yanked: It crashes"}]
+        assert self.versions()["acme_gain"] == "1.3.0"
 
         self.write_manifest("  acme_gain:\n")
         (self.project / "yup.lock").unlink()
-        self.assertEqual(self.tool("sync")["warnings"], [])
-        self.assertEqual(self.versions(), {"acme_core": "0.9.0", "acme_gain": "1.2.3"})
+        assert self.tool("sync")["warnings"] == []
+        assert self.versions() == {"acme_core": "0.9.0", "acme_gain": "1.2.3"}
 
     def test_sync_refuses_sources_that_are_not_what_the_registry_says(self):
         module = self.root / "index/modules/acme_gain.json"
@@ -2053,75 +2051,75 @@ class ResolverTests(RegistryTestCase):
 
         self.write_manifest('  acme_gain: "^2.0"\n', framework="path: ../releases")
         error = self.tool("sync", exit_code=6)["error"]
-        self.assertEqual(error["code"], "integrity")
-        self.assertIn("acme_gain 2.0.0 is not what its registry says", error["message"])
+        assert error["code"] == "integrity"
+        assert "acme_gain 2.0.0 is not what its registry says" in error["message"]
 
     def test_a_module_comes_from_the_registry_the_manifest_names(self):
         registries = f"\nregistries:\n  company: {json.dumps(str(self.root / 'index'))}\n"
         self.write_manifest('  acme_gain: { version: "^1.3", registry: company }\n', extra=registries)
         self.tool("sync", env={"YUP_REGISTRY": str(self.root / "index")})
-        self.assertEqual({package["name"]: package["registry"] for package in self.lock()["packages"]}, {"acme_core": "company", "acme_gain": "company"})
+        assert {package["name"]: package["registry"] for package in self.lock()["packages"]} == {"acme_core": "company", "acme_gain": "company"}
 
         self.write_manifest('  acme_gain: { version: "^1.3", registry: other }\n', extra=registries)
-        self.assertEqual(self.tool("sync", exit_code=3)["error"]["message"], "there is no registry named other")
+        assert self.tool("sync", exit_code=3)["error"]["message"] == "there is no registry named other"
 
     def test_what_a_folder_module_needs_comes_from_the_registry(self):
         self.make_package("acme_meter", name="acme_meter", dependencies="yup_core acme_core")
         self.write_manifest("  acme_meter: { path: ../acme_meter }\n")
         self.tool("sync")
-        self.assertEqual({package["name"]: package["source"] for package in self.lock()["packages"]}, {"acme_core": "registry", "acme_meter": "path"})
-        self.assertEqual(self.versions()["acme_core"], "1.0.0")
+        assert {package["name"]: package["source"] for package in self.lock()["packages"]} == {"acme_core": "registry", "acme_meter": "path"}
+        assert self.versions()["acme_core"] == "1.0.0"
 
     # ==== search, info, outdated, why
 
     def test_search_finds_modules_by_their_words(self):
         document = self.tool("search", "GAIN")
-        self.assertEqual((document["data"]["registry"], document["data"]["total"]), (str(self.root / "index"), 1))
-        self.assertEqual([(module["name"], module["latest"]) for module in document["data"]["modules"]], [("acme_gain", "2.0.0")])
+        assert (document["data"]["registry"], document["data"]["total"]) == (str(self.root / "index"), 1)
+        assert [(module["name"], module["latest"]) for module in document["data"]["modules"]] == [("acme_gain", "2.0.0")]
 
         names = lambda *args: [module["name"] for module in self.tool("search", *args)["data"]["modules"]]
-        self.assertEqual(names(), ["acme_core", "acme_gain"])
-        self.assertEqual(names("shared", "helpers"), ["acme_core"])
-        self.assertEqual(names("acme", "--category", "dsp"), ["acme_gain"])
-        self.assertEqual(names("--platform", "ios"), [])
-        self.assertEqual((names("--limit", "1"), self.tool("search", "--limit", "1")["data"]["total"]), (["acme_core"], 2))
+        assert names() == ["acme_core", "acme_gain"]
+        assert names("shared", "helpers") == ["acme_core"]
+        assert names("acme", "--category", "dsp") == ["acme_gain"]
+        assert names("--platform", "ios") == []
+        assert (names("--limit", "1"), self.tool("search", "--limit", "1")["data"]["total"]) == (["acme_core"], 2)
 
         text = self.run_tool("search", "gain", env=self.environment).stdout
-        self.assertEqual(text, "acme_gain  2.0.0     A gain stage\n")
-        self.assertEqual(self.run_tool("search", "nothing", env=self.environment).stdout, "No module of the registry matches\n")
-        self.assertEqual(self.tool("search", "--limit", "none", exit_code=2)["error"]["code"], "usage")
+        assert text == "acme_gain  2.0.0     A gain stage\n"
+        assert self.run_tool("search", "nothing", env=self.environment).stdout == "No module of the registry matches\n"
+        assert self.tool("search", "--limit", "none", exit_code=2)["error"]["code"] == "usage"
 
     def test_info_shows_a_module_and_one_of_its_versions(self):
         document = self.tool("info", "acme_gain")
-        self.assertEqual((document["data"]["module"]["name"], document["data"]["version"]["version"]), ("acme_gain", "2.0.0"))
+        assert (document["data"]["module"]["name"], document["data"]["version"]["version"]) == ("acme_gain", "2.0.0")
 
         version = self.tool("info", "acme_gain@1.2.3")["data"]["version"]
-        self.assertEqual((version["yup"], version["dependencies"]), (">=9.0", {"yup_core": None, "acme_core": "^0.9"}))
+        assert (version["yup"], version["dependencies"]) == (">=9.0", {"yup_core": None, "acme_core": "^0.9"})
 
         text = self.run_tool("info", "acme_gain@1.2.3", env=self.environment).stdout
-        self.assertTrue(text.startswith("acme_gain 1.2.3 - A gain stage\nvendor:       Acme Audio (acme)\nlicense:      ISC\nyup:          >=9.0\nplatforms:    mac, windows, linux\ndependencies: yup_core, acme_core ^0.9\n"), text)
-        self.assertIn("versions:     2.0.0, 1.3.0, 1.2.3\n", text)
+        assert text.startswith("acme_gain 1.2.3 - A gain stage\nvendor:       Acme Audio (acme)\nlicense:      ISC\nyup:          >=9.0\nplatforms:    mac, windows, linux\ndependencies: yup_core, acme_core ^0.9\n"), text
+        assert "versions:     2.0.0, 1.3.0, 1.2.3\n" in text
 
-        self.assertEqual(self.tool("info", "acme_gain@9.9.9", exit_code=10)["error"]["hint"], "it has 2.0.0, 1.3.0, 1.2.3")
-        self.assertEqual(self.tool("info", "acme_missing", exit_code=10)["error"]["code"], "not_found")
-        self.assertEqual(self.tool("info", exit_code=2)["error"]["code"], "usage")
+        assert self.tool("info", "acme_gain@9.9.9", exit_code=10)["error"]["hint"] == "it has 2.0.0, 1.3.0, 1.2.3"
+        assert self.tool("info", "acme_missing", exit_code=10)["error"]["code"] == "not_found"
+        assert self.tool("info", exit_code=2)["error"]["code"] == "usage"
 
     def test_outdated_tells_what_an_update_would_take_and_the_latest(self):
         self.tool("add", "acme_gain@~1.2")
-        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "acme_core", "locked": "0.9.0", "wanted": "0.9.0", "latest": "1.0.0"},
-                                                                    {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.3", "latest": "2.0.0"}])
+        assert self.tool("outdated")["data"]["outdated"] == [{"name": "acme_core", "locked": "0.9.0", "wanted": "0.9.0", "latest": "1.0.0"},
+                                                                    {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.3", "latest": "2.0.0"}]
         self.publish("acme_gain", "1.2.4", core="^0.9")
         stamp = (self.project / ".yup/packages/acme_gain.json").read_text()
 
         outdated = self.tool("outdated")["data"]["outdated"]
-        self.assertEqual(outdated[1], {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.4", "latest": "2.0.0"})
-        self.assertEqual((self.versions()["acme_gain"], (self.project / ".yup/packages/acme_gain.json").read_text()), ("1.2.3", stamp))
+        assert outdated[1] == {"name": "acme_gain", "locked": "1.2.3", "wanted": "1.2.4", "latest": "2.0.0"}
+        assert (self.versions()["acme_gain"], (self.project / ".yup/packages/acme_gain.json").read_text()) == ("1.2.3", stamp)
 
         lines = self.run_tool("-C", "project", "outdated", env=self.environment).stdout.splitlines()
-        self.assertEqual([line.split() for line in lines[:3]], [["name", "locked", "wanted", "latest"], ["acme_core", "0.9.0", "0.9.0", "1.0.0"], ["acme_gain", "1.2.3", "1.2.4", "2.0.0"]])
+        assert [line.split() for line in lines[:3]] == [["name", "locked", "wanted", "latest"], ["acme_core", "0.9.0", "0.9.0", "1.0.0"], ["acme_gain", "1.2.3", "1.2.4", "2.0.0"]]
 
         self.tool("update")
-        self.assertEqual(self.tool("outdated")["data"]["outdated"][1], {"name": "acme_gain", "locked": "1.2.4", "wanted": "1.2.4", "latest": "2.0.0"})
+        assert self.tool("outdated")["data"]["outdated"][1] == {"name": "acme_gain", "locked": "1.2.4", "wanted": "1.2.4", "latest": "2.0.0"}
 
     def test_outdated_tells_the_releases_of_the_framework(self):
         self.write_manifest(framework='version: "=9.0.0"')
@@ -2129,25 +2127,25 @@ class ResolverTests(RegistryTestCase):
         self.write_manifest(framework='version: "^9.0"')
         self.tool("sync")
 
-        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "yup", "locked": "9.0.0", "wanted": "9.1.0", "latest": "10.0.0"}])
+        assert self.tool("outdated")["data"]["outdated"] == [{"name": "yup", "locked": "9.0.0", "wanted": "9.1.0", "latest": "10.0.0"}]
         self.tool("update", "yup")
-        self.assertEqual(self.tool("outdated")["data"]["outdated"], [{"name": "yup", "locked": "9.1.0", "wanted": "9.1.0", "latest": "10.0.0"}])
-        self.assertEqual(self.tool("outdated", "--offline")["data"]["outdated"], [])
-        self.assertEqual(self.run_tool("-C", "project", "outdated", "--offline", env=self.environment).stdout, "Everything is as new as it can be\n")
+        assert self.tool("outdated")["data"]["outdated"] == [{"name": "yup", "locked": "9.1.0", "wanted": "9.1.0", "latest": "10.0.0"}]
+        assert self.tool("outdated", "--offline")["data"]["outdated"] == []
+        assert self.run_tool("-C", "project", "outdated", "--offline", env=self.environment).stdout == "Everything is as new as it can be\n"
 
     def test_why_tells_what_needs_a_module_and_with_which_ranges(self):
         self.tool("add", "acme_gain")
 
         document = self.tool("why", "acme_core")
-        self.assertEqual(document["data"], {"name": "acme_core", "version": "1.0.0", "isFramework": False, "requiredBy": [{"name": "acme_gain", "version": "1.3.0", "range": "^1.0"}]})
-        self.assertEqual(self.tool("why", "acme_gain")["data"]["requiredBy"], [{"name": "the project", "range": "^1.3.0"}])
+        assert document["data"] == {"name": "acme_core", "version": "1.0.0", "isFramework": False, "requiredBy": [{"name": "acme_gain", "version": "1.3.0", "range": "^1.0"}]}
+        assert self.tool("why", "acme_gain")["data"]["requiredBy"] == [{"name": "the project", "range": "^1.3.0"}]
 
         framework = self.tool("why", "yup_core")["data"]
-        self.assertEqual((framework["isFramework"], framework["requiredBy"]), (True, [{"name": "acme_core", "version": "1.0.0"}, {"name": "acme_gain", "version": "1.3.0"}]))
+        assert (framework["isFramework"], framework["requiredBy"]) == (True, [{"name": "acme_core", "version": "1.0.0"}, {"name": "acme_gain", "version": "1.3.0"}])
 
         text = self.run_tool("-C", "project", "why", "acme_core", env=self.environment).stdout
-        self.assertEqual(text, "acme_core 1.0.0 is needed by:\n  acme_gain 1.3.0 (^1.0)\n")
-        self.assertEqual(self.tool("why", "acme_missing", exit_code=10)["error"]["code"], "not_found")
+        assert text == "acme_core 1.0.0 is needed by:\n  acme_gain 1.3.0 (^1.0)\n"
+        assert self.tool("why", "acme_missing", exit_code=10)["error"]["code"] == "not_found"
 
     def test_an_index_is_read_over_http_and_kept_for_when_it_cannot_be(self):
         requests = []
@@ -2173,49 +2171,47 @@ class ResolverTests(RegistryTestCase):
             def log_message(self, *args):
                 pass
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
+        server = self.serve(Handler)
         environment = {"YUP_REGISTRY": f"http://127.0.0.1:{server.server_address[1]}/"}
 
         self.tool("add", "acme_gain", env=environment)
-        self.assertEqual(self.versions(), {"acme_core": "1.0.0", "acme_gain": "1.3.0"})
-        self.assertIn(("/config.json", 200), requests)
-        self.assertIn(("/modules/acme_gain.json", 200), requests)
+        assert self.versions() == {"acme_core": "1.0.0", "acme_gain": "1.3.0"}
+        assert ("/config.json", 200) in requests
+        assert ("/modules/acme_gain.json", 200) in requests
 
         # What was read is not downloaded twice
         requests.clear()
         self.tool("update", env=environment)
-        self.assertEqual(sorted(set(requests)), [("/config.json", 304), ("/modules/acme_core.json", 304), ("/modules/acme_gain.json", 304)])
+        assert sorted(set(requests)) == [("/config.json", 304), ("/modules/acme_core.json", 304), ("/modules/acme_gain.json", 304)]
 
         error = self.tool("add", "acme_missing", env=environment, exit_code=4)["error"]
-        self.assertIn("acme_missing is neither a module of YUP 9.1.0 nor of the registry http://127.0.0.1", error["message"])
+        assert "acme_missing is neither a module of YUP 9.1.0 nor of the registry http://127.0.0.1" in error["message"]
 
         # Offline and without the server, the index is the one of the cache
         requests.clear()
         self.tool("update", "--offline", env=environment)
-        self.assertEqual(requests, [])
+        assert requests == []
 
         server.shutdown()
         self.tool("update", env=environment)
 
         shutil.rmtree(self.root / "home")
-        self.assertEqual(self.tool("update", env=environment, exit_code=5)["error"]["code"], "network")
-        self.assertEqual(self.tool("update", "--offline", env=environment, exit_code=5)["error"]["code"], "network")
+        assert self.tool("update", env=environment, exit_code=5)["error"]["code"] == "network"
+        assert self.tool("update", "--offline", env=environment, exit_code=5)["error"]["code"] == "network"
 
 
-class AuthoringTests(RegistryTestCase):
+class TestAuthoring(RegistryWorkspace):
     """Modules made, published and yanked in a checkout of the registry, or through a fork with a gh that is a script."""
 
-    def setUp(self):
-        super().setUp()
+    @pytest.fixture(autouse=True)
+    def git_identity(self, registry_workspace):
         self.environment.update({"GIT_AUTHOR_NAME": "yup", "GIT_AUTHOR_EMAIL": "yup@example.com", "GIT_COMMITTER_NAME": "yup", "GIT_COMMITTER_EMAIL": "yup@example.com"})
 
     def tool(self, *args, exit_code=0, env=None):
         result = self.run_tool(*args, "--json", env={**self.environment, **(env or {})})
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def clone_gain(self):
@@ -2231,19 +2227,19 @@ class AuthoringTests(RegistryTestCase):
 
     def test_module_new_creates_a_module_that_is_ready_to_publish(self):
         document = self.tool("module", "new", "acme_filter", "--summary", "A filter: with a colon", "--holder", "Acme Audio")
-        self.assertEqual(document["data"], {"name": "acme_filter", "root": str(self.root / "acme_filter"), "version": "0.1.0"})
-        self.assertEqual(sorted(file.name for file in (self.root / "acme_filter").iterdir()), ["LICENSE", "README.md", "acme_filter.cpp", "acme_filter.h", "yup.yaml"])
-        self.assertIn("Acme Audio\n", (self.root / "acme_filter/LICENSE").read_text())
+        assert document["data"] == {"name": "acme_filter", "root": str(self.root / "acme_filter"), "version": "0.1.0"}
+        assert sorted(file.name for file in (self.root / "acme_filter").iterdir()) == ["LICENSE", "README.md", "acme_filter.cpp", "acme_filter.h", "yup.yaml"]
+        assert "Acme Audio\n" in (self.root / "acme_filter/LICENSE").read_text()
 
         checked = self.tool("module", "check", "acme_filter")["data"]
-        self.assertEqual((checked["vendor"], checked["version"], checked["license"], checked["yup"], checked["dependencies"]), ("acme", "0.1.0", "ISC", ">=2.0", ["yup_core"]))
+        assert (checked["vendor"], checked["version"], checked["license"], checked["yup"], checked["dependencies"]) == ("acme", "0.1.0", "ISC", ">=2.0", ["yup_core"])
 
         self.tool("module", "new", "acme_reverb", "--dir", "modules", "--license", "MIT", "--yup", "^9.0")
-        self.assertFalse((self.root / "modules/acme_reverb/LICENSE").exists())
-        self.assertEqual(self.tool("module", "check", "modules/acme_reverb", exit_code=12)["error"]["details"]["problems"], ["the folder has no LICENSE file"])
+        assert not (self.root / "modules/acme_reverb/LICENSE").exists()
+        assert self.tool("module", "check", "modules/acme_reverb", exit_code=12)["error"]["details"]["problems"] == ["the folder has no LICENSE file"]
 
         for arguments in (["acme_filter"], ["Filter"], ["acme"], ["acme_delay", "--license", "Proprietary"], ["acme_delay", "--yup", "two"], []):
-            self.assertEqual(self.tool("module", "new", *arguments, exit_code=2)["error"]["code"], "usage", arguments)
+            assert self.tool("module", "new", *arguments, exit_code=2)["error"]["code"] == "usage", arguments
 
     # ==== publish, in a checkout of the registry
 
@@ -2252,58 +2248,58 @@ class AuthoringTests(RegistryTestCase):
         self.write_module("work/acme_gain", "acme_gain", "1.3.0", "yup_core acme_core")
         self.write("work/acme_gain/yup.yaml", (work / "yup.yaml").read_text().replace("  acme_core:\n", '  acme_core: "^0.9"\n'))
 
-        self.assertIn("changes that are not committed", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        assert "changes that are not committed" in self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"]
         commit = self.commit(work, "1.3.0")
-        self.assertIn("is not pushed", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        assert "is not pushed" in self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"]
         subprocess.run(["git", "-C", str(work), "push", "--quiet", "origin", "HEAD:refs/heads/release"], env={**os.environ, **self.environment}, check=True, capture_output=True)
 
         dry = self.tool("publish", "work/acme_gain", "--registry-dir", "market", "--dry-run")
-        self.assertEqual([file["path"] for file in dry["data"]["files"]], ["registry/modules/acme_gain/module.yaml", "registry/modules/acme_gain/versions/1.3.0.yaml"])
-        self.assertFalse((self.market / "registry/modules/acme_gain/versions/1.3.0.yaml").exists())
+        assert [file["path"] for file in dry["data"]["files"]] == ["registry/modules/acme_gain/module.yaml", "registry/modules/acme_gain/versions/1.3.0.yaml"]
+        assert not (self.market / "registry/modules/acme_gain/versions/1.3.0.yaml").exists()
 
         document = self.tool("publish", "work/acme_gain", "--registry-dir", "market")
-        self.assertEqual({key: document["data"][key] for key in ("name", "version", "treeHash", "isNewModule", "isNewVendor", "registry")},
+        assert {key: document["data"][key] for key in ("name", "version", "treeHash", "isNewModule", "isNewVendor", "registry")} == (
                          {"name": "acme_gain", "version": "1.3.0", "treeHash": tree_hash(work), "isNewModule": False, "isNewVendor": False, "registry": str(self.market)})
-        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.3.0.yaml"),
+        assert self.read("registry/modules/acme_gain/versions/1.3.0.yaml") == (
                          f'version: 1.3.0\nsource:\n  git: "https://git.example/acme_gain.git"\n  commit: "{commit}"\n  subdir: "."\ntreeHash: {tree_hash(work)}\n'
                          'license: ISC\nyup: ">=9.0"\ndependencies:\n  yup_core:\n  acme_core: "^0.9"\nplatforms: [mac, windows, linux]\n')
 
         # The maintainers the registry has stay, and the rest is what the manifest of the module says
-        self.assertEqual(self.read("registry/modules/acme_gain/module.yaml"), 'name: acme_gain\nsummary: "A module"\ncategories: [dsp]\nmaintainers: [mona]\n')
+        assert self.read("registry/modules/acme_gain/module.yaml") == 'name: acme_gain\nsummary: "A module"\ncategories: [dsp]\nmaintainers: [mona]\n'
 
         # What was written is a change the registry accepts from a maintainer of the module
         validated = self.tool("registry", "validate", "market", "--base", "main", "--author", "mona")["data"]
-        self.assertEqual((validated["verified"], validated["change"]["reasons"]), (["acme_gain 1.3.0"], ["a new version: acme_gain 1.3.0"]))
+        assert (validated["verified"], validated["change"]["reasons"]) == (["acme_gain 1.3.0"], ["a new version: acme_gain 1.3.0"])
 
-        self.assertIn("is published already", self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"])
+        assert "is published already" in self.tool("publish", "work/acme_gain", "--registry-dir", "market", exit_code=2)["error"]["message"]
 
     def test_publish_hosts_the_sources_of_a_module_of_a_new_vendor(self):
         self.tool("module", "new", "beta_delay", "--dir", "work", "--summary", "A delay", "--yup", ">=9.0")
         self.write("work/beta_delay/.DS_Store", "left by the desktop")
         arguments = ["publish", "work/beta_delay", "--hosted", "--registry-dir", "market"]
 
-        self.assertIn("--owner <login>", self.tool(*arguments, exit_code=2)["error"]["hint"])
+        assert "--owner <login>" in self.tool(*arguments, exit_code=2)["error"]["hint"]
 
         document = self.tool(*arguments, "--owner", "stranger", "--vendor-name", "Beta Audio")
-        self.assertEqual((document["data"]["isNewModule"], document["data"]["isNewVendor"]), (True, True))
-        self.assertEqual(self.read("registry/vendors/beta.yaml"), 'name: "Beta Audio"\nowners: [stranger]\n')
-        self.assertIn("source:\n  hosted: true\n", self.read("registry/modules/beta_delay/versions/0.1.0.yaml"))
-        self.assertEqual(self.read("registry/modules/beta_delay/README.md"), "# beta_delay\n\nA delay\n")
-        self.assertEqual(sorted(file.name for file in (self.market / "hosted/beta_delay").iterdir()), ["LICENSE", "README.md", "beta_delay.cpp", "beta_delay.h", "yup.yaml"])
+        assert (document["data"]["isNewModule"], document["data"]["isNewVendor"]) == (True, True)
+        assert self.read("registry/vendors/beta.yaml") == 'name: "Beta Audio"\nowners: [stranger]\n'
+        assert "source:\n  hosted: true\n" in self.read("registry/modules/beta_delay/versions/0.1.0.yaml")
+        assert self.read("registry/modules/beta_delay/README.md") == "# beta_delay\n\nA delay\n"
+        assert sorted(file.name for file in (self.market / "hosted/beta_delay").iterdir()) == ["LICENSE", "README.md", "beta_delay.cpp", "beta_delay.h", "yup.yaml"]
 
         validated = self.tool("registry", "validate", "market", "--base", "main", "--author", "stranger")["data"]
-        self.assertEqual(validated["verified"], ["beta_delay 0.1.0"])
-        self.assertEqual(validated["change"]["reasons"][:2], ["a new vendor: beta", "a new module: beta_delay"])
+        assert validated["verified"] == ["beta_delay 0.1.0"]
+        assert validated["change"]["reasons"][:2] == ["a new vendor: beta", "a new module: beta_delay"]
 
     def test_publish_refuses_a_module_that_is_not_ready(self):
         self.tool("module", "new", "acme_filter", "--license", "MIT")
         error = self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "market", exit_code=12)["error"]
-        self.assertEqual(error["details"]["problems"], ["the folder has no LICENSE file"])
+        assert error["details"]["problems"] == ["the folder has no LICENSE file"]
 
         self.write("acme_filter/LICENSE", "MIT\n")
-        self.assertIn("is not in a git repository", self.tool("publish", "acme_filter", "--registry-dir", "market", exit_code=2)["error"]["message"])
-        self.assertEqual(self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "framework", exit_code=10)["error"]["code"], "not_found")
-        self.assertEqual(self.tool("publish", "acme_filter", "--hosted", exit_code=8, env={"YUP_GH": "nowhere"})["error"]["code"], "toolchain_missing")
+        assert "is not in a git repository" in self.tool("publish", "acme_filter", "--registry-dir", "market", exit_code=2)["error"]["message"]
+        assert self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "framework", exit_code=10)["error"]["code"] == "not_found"
+        assert self.tool("publish", "acme_filter", "--hosted", exit_code=8, env={"YUP_GH": "nowhere"})["error"]["code"] == "toolchain_missing"
 
     # ==== yank
 
@@ -2311,24 +2307,24 @@ class AuthoringTests(RegistryTestCase):
         published = self.read("registry/modules/acme_gain/versions/1.2.3.yaml")
 
         self.tool("yank", "acme_gain@1.2.3", "--reason", "It crashes: use 1.3.0", "--registry-dir", "market", "--dry-run")
-        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published)
+        assert self.read("registry/modules/acme_gain/versions/1.2.3.yaml") == published
 
         document = self.tool("yank", "acme_gain@1.2.3", "--reason", "It crashes: use 1.3.0", "--registry-dir", "market")
-        self.assertEqual({key: document["data"][key] for key in ("name", "version", "yanked")}, {"name": "acme_gain", "version": "1.2.3", "yanked": True})
-        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published + 'yanked: "It crashes: use 1.3.0"\n')
+        assert {key: document["data"][key] for key in ("name", "version", "yanked")} == {"name": "acme_gain", "version": "1.2.3", "yanked": True}
+        assert self.read("registry/modules/acme_gain/versions/1.2.3.yaml") == published + 'yanked: "It crashes: use 1.3.0"\n'
 
         change = self.tool("registry", "validate", "market", "--base", "main", "--author", "octocat")["data"]["change"]
-        self.assertEqual((change["yanked"], change["needsMaintainer"]), ([{"module": "acme_gain", "version": "1.2.3"}], True))
+        assert (change["yanked"], change["needsMaintainer"]) == ([{"module": "acme_gain", "version": "1.2.3"}], True)
 
         self.tool("yank", "acme_gain@1.2.3", "--undo", "--registry-dir", "market")
-        self.assertEqual(self.read("registry/modules/acme_gain/versions/1.2.3.yaml"), published)
+        assert self.read("registry/modules/acme_gain/versions/1.2.3.yaml") == published
 
         for arguments, code in ((["acme_gain@1.2.3", "--undo"], 2), (["acme_gain@1.2.3"], 2), (["acme_gain", "--reason", "x"], 2), (["acme_gain@1.2.3", "--undo", "--reason", "x"], 2), (["acme_gain@9.9.9", "--reason", "x"], 10)):
-            self.assertEqual(self.tool("yank", *arguments, "--registry-dir", "market", exit_code=code)["error"]["exit"], code, arguments)
+            assert self.tool("yank", *arguments, "--registry-dir", "market", exit_code=code)["error"]["exit"] == code, arguments
 
     # ==== publish and yank, through a fork and a pull request
 
-    @unittest.skipIf(os.name == "nt", "the gh of the test is a script, which Windows does not run")
+    @pytest.mark.skipif(os.name == "nt", reason="the gh of the test is a script, which Windows does not run")
     def test_publish_and_yank_open_a_pull_request_from_a_fork(self):
         fork = self.root / "fork"
         subprocess.run(["git", "clone", "--quiet", str(self.market), str(fork)], check=True, capture_output=True)
@@ -2349,36 +2345,221 @@ class AuthoringTests(RegistryTestCase):
 
         self.tool("module", "new", "beta_delay", "--dir", "work", "--yup", ">=9.0")
         document = self.tool("publish", "work/beta_delay", "--hosted", "--vendor-name", "Beta Audio")
-        self.assertEqual(document["data"]["pullRequest"], "https://git.example/hub/market/pull/7")
-        self.assertEqual(document["data"]["registry"], str(self.root / "home/cache/publish/market"))
+        assert document["data"]["pullRequest"] == "https://git.example/hub/market/pull/7"
+        assert document["data"]["registry"] == str(self.root / "home/cache/publish/market")
 
         # The fork has the change on a branch, made from the registry as it is
         branch = "publish/beta_delay-0.1.0"
-        self.assertEqual(self.git(fork, "log", "-1", "--format=%s", branch), "beta_delay 0.1.0")
-        self.assertEqual(self.git(fork, "rev-parse", f"{branch}~1"), self.git(self.market, "rev-parse", "HEAD"))
-        self.assertIn("registry/vendors/beta.yaml", self.git(fork, "show", "--name-only", "--format=", branch).splitlines())
-        self.assertEqual(self.git(fork, "show", f"{branch}:registry/vendors/beta.yaml"), 'name: "Beta Audio"\nowners: [tester]')
+        assert self.git(fork, "log", "-1", "--format=%s", branch) == "beta_delay 0.1.0"
+        assert self.git(fork, "rev-parse", f"{branch}~1") == self.git(self.market, "rev-parse", "HEAD")
+        assert "registry/vendors/beta.yaml" in self.git(fork, "show", "--name-only", "--format=", branch).splitlines()
+        assert self.git(fork, "show", f"{branch}:registry/vendors/beta.yaml") == 'name: "Beta Audio"\nowners: [tester]'
 
         log = (self.root / "bin/gh.log").read_text().splitlines()
-        self.assertEqual(log[:2], ["api user --jq .login", "repo fork https://git.example/hub/market --clone=false"])
-        self.assertTrue(log[2].startswith(f"pr create --repo https://git.example/hub/market --head tester:{branch} --title beta_delay 0.1.0 --body "), log[2])
+        assert log[:2] == ["api user --jq .login", "repo fork https://git.example/hub/market --clone=false"]
+        assert log[2].startswith(f"pr create --repo https://git.example/hub/market --head tester:{branch} --title beta_delay 0.1.0 --body "), log[2]
 
         # A second change starts from the registry again, in the same clone
-        self.assertEqual(self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout, "Opened https://git.example/hub/market/pull/7\nIt is checked, then approved by a maintainer of the registry before it is merged.\n")
-        self.assertEqual(self.git(fork, "show", "--name-only", "--format=%s", "yank/acme_gain-1.2.3").split(), ["Yank", "acme_gain", "1.2.3", "registry/modules/acme_gain/versions/1.2.3.yaml"])
-        self.assertEqual(self.tool("publish", "work/beta_delay", "--hosted", "--offline", exit_code=5)["error"]["code"], "network")
+        assert self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout == "Opened https://git.example/hub/market/pull/7\nIt is checked, then approved by a maintainer of the registry before it is merged.\n"
+        assert self.git(fork, "show", "--name-only", "--format=%s", "yank/acme_gain-1.2.3").split() == ["Yank", "acme_gain", "1.2.3", "registry/modules/acme_gain/versions/1.2.3.yaml"]
+        assert self.tool("publish", "work/beta_delay", "--hosted", "--offline", exit_code=5)["error"]["code"] == "network"
 
 
-@unittest.skipIf(os.name == "nt", "the release of the test is a shell script, which Windows does not run")
-class SelfUpdateTests(CliTestCase):
+class TestBuild(ProjectWorkspace):
+    """A project in C that CMake configures in a moment: it reads the lock through the bootstrap, and builds a program with tests."""
+
+    PLATFORM = {"darwin": "mac", "win32": "win"}.get(sys.platform, "linux")
+
+    CMAKELISTS = """cmake_minimum_required (VERSION 3.20)
+
+include (cmake/yup_bootstrap.cmake)
+
+project (${YUP_PROJECT_NAME} VERSION ${YUP_PROJECT_VERSION} LANGUAGES C)
+
+add_executable (demo main.c)
+target_compile_definitions (demo PRIVATE DEMO_VERSION="${YUP_PROJECT_VERSION}" DEMO_CONFIG="$<CONFIG>" DEMO_EXTRA="${DEMO_EXTRA}")
+
+enable_testing()
+add_test (NAME passes COMMAND demo)
+"""
+
+    MAIN = """#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main (int argc, char** argv)
+{
+    printf ("demo %s %s [%s]", DEMO_VERSION, DEMO_CONFIG, DEMO_EXTRA);
+
+    for (int i = 1; i < argc; ++i)
+        printf (" <%s>", argv[i]);
+
+    printf ("\\n");
+    return argc > 2 && strcmp (argv[1], "--exit") == 0 ? atoi (argv[2]) : 0;
+}
+"""
+
+    @pytest.fixture(autouse=True)
+    def synced_project(self, project_workspace):
+        self.write_manifest()
+        self.write("project/CMakeLists.txt", self.CMAKELISTS)
+        self.write("project/main.c", self.MAIN)
+        self.sync()
+        self.build = self.project / "build" / self.PLATFORM
+
+    def tool(self, *args, exit_code=0, json_output=True):
+        result = self.run_tool("-C", "project", *args[:1], *(["--json"] if json_output else []), *args[1:], timeout=900)
+        assert result.returncode == exit_code, result.stdout + result.stderr
+        return json.loads(result.stdout) if json_output else result
+
+    def cache(self, name):
+        lines = (self.build / "CMakeCache.txt").read_text().splitlines()
+        return next((line.split("=", 1)[1] for line in lines if line.startswith(name + ":")), None)
+
+    def test_configure_fetches_what_the_lock_pins_and_runs_cmake(self):
+        document = self.tool("configure", "--", "-DDEMO_EXTRA=more")
+        assert document["command"] == "configure"
+        assert document["data"]["root"] == str(self.project)
+        assert document["data"]["build"] == str(self.build)
+        assert document["data"]["generator"] == self.cache("CMAKE_GENERATOR")
+        assert self.cache("DEMO_EXTRA") == "more"
+
+        # A generator that builds one configuration builds Debug, until another is asked for
+        if self.cache("CMAKE_CONFIGURATION_TYPES") is None:
+            assert (document["data"]["config"], self.cache("CMAKE_BUILD_TYPE")) == ("Debug", "Debug")
+            assert self.tool("configure", "--config", "Release")["data"]["config"] == "Release"
+            assert self.cache("CMAKE_BUILD_TYPE") == "Release"
+            assert self.tool("configure")["data"]["config"] == "Release"
+
+        # What CMake prints is not the result
+        result = self.tool("configure", json_output=False)
+        assert result.stdout.startswith(f"Configured build/{self.PLATFORM} with ")
+        assert "Configuring done" in result.stderr
+        assert "Configuring done" not in self.tool("configure", "--quiet", json_output=False).stderr
+
+        other = self.tool("configure", "--platform", "other")
+        assert other["data"]["build"] == str(self.project / "build/other")
+        assert (self.project / "build/other/CMakeCache.txt").exists()
+
+    def test_configure_stops_at_a_lock_that_is_not_the_one_of_the_manifest(self):
+        self.write_manifest("  yup_gui:\n  yup_core:\n")
+        assert self.tool("configure", exit_code=7)["error"]["code"] == "lock_stale"
+        assert not self.build.exists()
+
+        self.sync()
+        self.write("project/CMakeLists.txt", "this is not CMake\n")
+        error = self.tool("configure", exit_code=9)["error"]
+        assert (error["code"], error["message"]) == ("build_failed", "CMake could not configure the project")
+
+        assert self.tool("configure", "extra", exit_code=2)["error"]["code"] == "usage"
+        assert self.tool("configure", "--platform", "../outside", exit_code=2)["error"]["code"] == "usage"
+        assert self.run_json("configure", exit_code=3)["error"]["hint"] == "yup init creates one"
+
+    def test_build_configures_first_and_run_passes_on_what_follows_the_dashes(self):
+        document = self.tool("build")
+        assert document["data"]["build"] == str(self.build)
+        assert document["data"]["config"] == "Debug"
+
+        # The program gets its arguments as they are, also those that look like options of the tool
+        result = self.tool("run", "--", "one", "two words", "--json", "-C", "-v", json_output=False)
+        assert result.stdout == "demo 0.3.0 Debug [] <one> <two words> <--json> <-C> <-v>\n"
+
+        # Its exit code is the one of the tool, and as JSON what it prints is not the result
+        assert self.tool("run", "demo", "--", "--exit", "3", exit_code=3, json_output=False).stdout.startswith("demo 0.3.0 Debug")
+        result = self.run_tool("-C", "project", "run", "--json", "--", "--exit", "3", timeout=900)
+        assert result.returncode == 3
+        document = json.loads(result.stdout)
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
+        assert (document["ok"], document["data"]["target"], document["data"]["exitCode"]) == (True, "demo", 3)
+        assert Path(document["data"]["executable"]).is_file()
+        assert "demo 0.3.0" in result.stderr
+
+        # Another configuration is another build
+        assert self.tool("run", "--config", "Release", json_output=False).stdout == "demo 0.3.0 Release []\n"
+        assert self.tool("build", "--config", "Release", "--target", "demo")["data"] == {"build": str(self.build), "config": "Release", "target": "demo"}
+
+        assert self.tool("run", "other", exit_code=10)["error"]["hint"] == "it builds demo"
+        assert self.tool("build", "extra", exit_code=2)["error"]["code"] == "usage"
+
+    def test_run_asks_which_program_when_there_are_several(self):
+        self.write("project/CMakeLists.txt", self.CMAKELISTS + "\nadd_executable (other main.c)\ntarget_compile_definitions (other PRIVATE DEMO_VERSION=\"other\" DEMO_CONFIG=\"\" DEMO_EXTRA=\"\")\n")
+
+        error = self.tool("run", exit_code=2)["error"]
+        assert (error["message"], error["hint"]) == ("the project builds 2 programs: demo, other", "yup run <target> runs one of them")
+        assert self.tool("run", "other", json_output=False).stdout == "demo other  []\n"
+
+    def test_a_build_that_fails_tells_what_the_compiler_said(self):
+        self.write("project/main.c", "int main (void) { return missing; }\n")
+
+        result = self.tool("build", exit_code=9, json_output=False)
+        assert "error: the build failed\n" in result.stderr
+        assert "missing" in result.stderr
+        assert result.stdout == ""
+
+        # Quiet shows what was printed once it fails
+        assert "missing" in self.tool("build", "--quiet", exit_code=9, json_output=False).stderr
+        assert self.tool("run", exit_code=9)["error"]["code"] == "build_failed"
+
+    def test_test_builds_and_runs_the_tests(self):
+        result = self.tool("test", json_output=False)
+        assert result.stdout == "The tests pass\n"
+        assert "100% tests passed" in result.stderr
+
+        self.write("project/CMakeLists.txt", self.CMAKELISTS + "add_test (NAME fails COMMAND demo --exit 1)\n")
+        error = self.tool("test", exit_code=9)["error"]
+        assert (error["code"], error["message"]) == ("build_failed", "the tests failed")
+
+        # The arguments of CTest choose the tests
+        assert self.tool("test", "--", "-R", "passes")["data"]["build"] == str(self.build)
+
+    def test_doctor_tells_what_the_machine_has_and_what_it_lacks(self):
+        document = self.run_json("doctor")
+        checks = {check["name"]: check for check in document["data"]["checks"]}
+        assert {name for name, check in checks.items() if check["required"]} == {"cmake", "git", "c++ compiler"}
+        assert all(checks[name]["ok"] for name in ("cmake", "git", "c++ compiler"))
+        assert re.search(r"^\d+\.\d+", checks["cmake"]["detail"])
+        assert {"ninja", "emscripten", "android ndk", "gh"} <= set(checks)
+        assert all("hint" in check for check in checks.values() if not check["ok"])
+
+        text = self.run_tool("doctor").stdout
+        assert re.search(r"^ok       cmake +\d+\.\d+", text, re.M)
+        assert text.endswith("This machine can build YUP projects\n")
+
+        result = self.run_tool("doctor", "--json", env={"YUP_CMAKE": "nowhere", "YUP_GIT": "nowhere"})
+        assert result.returncode == 8
+        error = json.loads(result.stdout)["error"]
+        assert (error["code"], error["message"]) == ("toolchain_missing", "this machine can't build YUP projects: it lacks cmake, git")
+        assert any("install CMake 3.31 or later" in problem for problem in error["details"]["problems"])
+
+        assert self.run_json("doctor", "extra", exit_code=2)["error"]["code"] == "usage"
+
+    def test_clean_removes_the_builds_and_what_is_fetched_when_asked(self):
+        self.tool("configure")
+        self.tool("configure", "--platform", "other")
+        (self.project / ".yup").mkdir(exist_ok=True)
+
+        assert self.tool("clean", "--dry-run")["data"]["removed"] == ["build"]
+        assert self.build.exists()
+
+        assert self.tool("clean", "--platform", "other")["data"]["removed"] == ["build/other"]
+        assert self.build.exists() and not (self.project / "build/other").exists()
+
+        result = self.tool("clean", "--all", json_output=False)
+        assert result.stdout == "Removed build, .yup\n"
+        assert not (self.project / "build").exists() and not (self.project / ".yup").exists()
+        assert self.tool("clean", json_output=False).stdout == "There is nothing to remove\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the release of the test is a shell script, which Windows does not run")
+class TestSelfUpdate(Workspace):
     """A copy of the tool that updates itself from releases served by a local server."""
 
-    def setUp(self):
-        super().setUp()
+    @pytest.fixture(autouse=True)
+    def releases(self, workspace):
         self.platform = "macos-universal" if sys.platform == "darwin" else "linux-arm64" if platform.machine() in ("aarch64", "arm64") else "linux-x64"
         self.tool = self.root / "bin/yup"
         self.tool.parent.mkdir()
-        shutil.copy2(BINARY, self.tool)
+        shutil.copy2(self.binary, self.tool)
 
         # The latest release is one of the releases: the same files at another address
         self.make_release("download/v9.0.0", "9.0.0")
@@ -2389,10 +2570,7 @@ class SelfUpdateTests(CliTestCase):
             def log_message(self, *args):
                 pass
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *args: Handler(*args, directory=str(self.root / "releases")))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        server = self.serve(lambda *args: Handler(*args, directory=str(self.root / "releases")))
         self.environment = {"YUP_RELEASES": f"http://127.0.0.1:{server.server_address[1]}"}
 
     def make_release(self, folder, version, platforms=None):
@@ -2411,9 +2589,9 @@ class SelfUpdateTests(CliTestCase):
 
     def update(self, *args, exit_code=0):
         result = subprocess.run([str(self.tool), "self", "update", "--json", *args], env={**os.environ, **self.environment}, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        assert result.returncode == exit_code, result.stdout + result.stderr
         document = json.loads(result.stdout)
-        self.assertEqual([error.message for error in OUTPUT_SCHEMA.iter_errors(document)], [])
+        assert [error.message for error in OUTPUT_SCHEMA.iter_errors(document)] == []
         return document
 
     def version(self):
@@ -2423,30 +2601,30 @@ class SelfUpdateTests(CliTestCase):
         current = self.version()
 
         document = self.update("--dry-run")
-        self.assertEqual(document["data"], {"from": current.removeprefix("yup "), "to": "9.9.9", "platform": self.platform, "executable": str(self.tool)})
-        self.assertEqual(self.version(), current)
+        assert document["data"] == {"from": current.removeprefix("yup "), "to": "9.9.9", "platform": self.platform, "executable": str(self.tool)}
+        assert self.version() == current
 
-        self.assertEqual(self.update()["data"]["to"], "9.9.9")
-        self.assertEqual(self.version(), "yup 9.9.9")
-        self.assertTrue(os.access(self.tool, os.X_OK))
-        self.assertEqual(sorted(file.name for file in self.tool.parent.iterdir()), ["yup"])
+        assert self.update()["data"]["to"] == "9.9.9"
+        assert self.version() == "yup 9.9.9"
+        assert os.access(self.tool, os.X_OK)
+        assert sorted(file.name for file in self.tool.parent.iterdir()) == ["yup"]
 
     def test_self_update_takes_the_release_it_is_given(self):
-        self.assertEqual(self.update("--to", "v9.0.0")["data"]["to"], "9.0.0")
-        self.assertEqual(self.version(), "yup 9.0.0")
+        assert self.update("--to", "v9.0.0")["data"]["to"] == "9.0.0"
+        assert self.version() == "yup 9.0.0"
 
     def test_self_update_changes_nothing_when_there_is_nothing_to_take(self):
         current = self.version()
         self.make_release("latest/download", current.removeprefix("yup "))
-        self.assertEqual(self.run_tool("self", "update", env=self.environment).stdout, f"{current} is the latest release\n")
+        assert self.run_tool("self", "update", env=self.environment).stdout == f"{current} is the latest release\n"
 
-        self.assertEqual(self.update("--to", "8.0.0", exit_code=10)["error"]["code"], "not_found")
-        self.assertEqual(self.update("--to", "newest", exit_code=2)["error"]["code"], "usage")
-        self.assertEqual(self.update("--offline", exit_code=5)["error"]["code"], "network")
+        assert self.update("--to", "8.0.0", exit_code=10)["error"]["code"] == "not_found"
+        assert self.update("--to", "newest", exit_code=2)["error"]["code"] == "usage"
+        assert self.update("--offline", exit_code=5)["error"]["code"] == "network"
 
         self.make_release("latest/download", "9.9.9", platforms=["plan9-mips"])
-        self.assertEqual(self.update(exit_code=10)["error"]["message"], f"yup 9.9.9 has no binary for {self.platform}")
-        self.assertEqual(self.version(), current)
+        assert self.update(exit_code=10)["error"]["message"] == f"yup 9.9.9 has no binary for {self.platform}"
+        assert self.version() == current
 
     def test_self_update_refuses_an_archive_that_is_not_the_one_published(self):
         current = self.version()
@@ -2454,10 +2632,7 @@ class SelfUpdateTests(CliTestCase):
         archive.write_bytes(archive.read_bytes() + b"more")
 
         error = self.update(exit_code=6)["error"]
-        self.assertEqual(error["code"], "integrity")
-        self.assertIn("is not what was published", error["message"])
-        self.assertEqual((self.version(), sorted(file.name for file in self.tool.parent.iterdir())), (current, ["yup"]))
+        assert error["code"] == "integrity"
+        assert "is not what was published" in error["message"]
+        assert (self.version(), sorted(file.name for file in self.tool.parent.iterdir())) == (current, ["yup"])
 
-
-if __name__ == "__main__":
-    unittest.main()

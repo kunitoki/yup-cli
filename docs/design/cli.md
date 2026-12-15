@@ -47,7 +47,7 @@ The project is found by walking up from the working folder to the first
 | `YUP_OFFLINE` | `1` is `--offline`. |
 | `YUP_NO_INPUT`, `CI` | Set is `--no-input`. |
 | `NO_COLOR` | Set is `--color never`. |
-| `YUP_GIT`, `YUP_GH`, `YUP_CMAKE` | The `git`, `gh` and `cmake` executables to run. |
+| `YUP_GIT`, `YUP_GH`, `YUP_CMAKE` | The `git`, `gh` and `cmake` executables to run. `ctest` is the one next to `cmake`. |
 
 `YUP_HOME` holds `cache/git` (bare clones, shared by every project),
 `cache/index` (registry indexes with their ETags) and `cache/templates`.
@@ -226,12 +226,31 @@ never needs them: `cmake` on its own builds it.
 
 | Command | Does |
 | --- | --- |
-| `yup configure` | Runs `sync --locked`, then configures into `build/<platform>`. `--platform`, `--generator`, and CMake arguments after `--`. |
-| `yup build` | Builds. `--config <name>`, `--target <name>`. Configures first when needed. |
-| `yup run` | Builds and runs a target, with its arguments after `--`. |
+| `yup configure` | Runs `sync --locked`, then configures into `build/<platform>`. `--platform`, `--generator`, `--config`, and CMake arguments after `--`. |
+| `yup build` | Builds. `--config <name>`, `--target <name>`, and arguments of the build tool after `--`. Configures first when needed. |
+| `yup run [<target>]` | Builds a program of the project and runs it, with its arguments after `--`. |
 | `yup test` | Builds and runs the tests, with CTest arguments after `--`. |
-| `yup clean` | Removes `build/`. `--all` also removes `.yup/`. |
-| `yup doctor` | Checks CMake, git, compilers and the optional SDKs, and says how to fix what is missing. |
+| `yup clean` | Removes `build/`, or `build/<platform>` with `--platform`. `--all` also removes `.yup/`. `--dry-run`. |
+| `yup doctor` | Checks CMake, git, a compiler and the optional tools (Ninja, Xcode, Emscripten, the Android NDK, `gh`), and says how to get what is missing. |
+
+- `<platform>` is the name of a folder of `build/`: `mac`, `win` or `linux` for
+  the machine, unless `--platform` names another. The wrappers do not cross
+  compile by themselves: a toolchain is given to `yup configure` after `--`,
+  with a `--platform` of its own.
+- A lock that is not the one of the manifest stops `configure` with
+  `lock_stale`: `yup sync` is what changes a lock.
+- The configuration is `Debug` unless `--config` names another. A generator
+  that builds one configuration is configured again when another is asked for.
+- What CMake, the build tool and CTest print goes to stderr as they run. With
+  `--quiet` it is only shown when they fail. A failure of any of them is
+  `build_failed`.
+- `yup run` finds the programs of the project through the file API of CMake:
+  the executables of the project itself, not those of the framework nor of its
+  packages. With several, it takes the target to run. What the program prints
+  goes to stdout, or to stderr with `--json`, and **the exit code of `yup run`
+  is the one of the program**: with `--json`, `data.exitCode` tells it too.
+- What follows `--` is never read as an option of the tool, so that
+  `yup run -- --json -v` gives both to the program.
 
 ### Tool
 

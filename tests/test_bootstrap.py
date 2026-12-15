@@ -1,25 +1,18 @@
-# /// script
-# requires-python = ">=3.11"
-# ///
 # Copyright (c) 2026 - kunitoki@gmail.com
 # ISC license: https://www.isc.org/licenses/
 """Builds a real project through cmake/yup_bootstrap.cmake, with a real checkout of YUP.
 
-It is slow, since it compiles yup_core: `just test` does not run it, `just test_bootstrap` does.
+It is slow, since it compiles yup_core: it is skipped unless a checkout of YUP is given, which
+`just test_bootstrap` does.
 
-Run with: uv run tests/test_bootstrap.py /path/to/yup /path/to/a/checkout/of/YUP
+Run with: just test_bootstrap, or pytest tests/test_bootstrap.py --binary /path/to/yup --yup /path/to/a/checkout/of/YUP
 """
 
 import json
 import shutil
 import subprocess
-import sys
-import tempfile
-import unittest
-from pathlib import Path
 
-BINARY = str(Path(sys.argv.pop(1)).resolve())
-FRAMEWORK = Path(sys.argv.pop(1)).resolve()
+import pytest
 
 MANIFEST = """manifest: 1
 
@@ -115,11 +108,14 @@ def declaration(name, description):
     )
 
 
-class BootstrapTests(unittest.TestCase):
+class TestBootstrap:
+    """One project, configured and built once: the tests share its build folder and run in the order they are written."""
+
+    @pytest.fixture(autouse=True, scope="class")
     @classmethod
-    def setUpClass(cls):
-        cls.folder = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.folder.name).resolve()
+    def project_folder(cls, tmp_path_factory, binary, framework):
+        cls.binary = binary
+        cls.root = tmp_path_factory.mktemp("bootstrap").resolve()
         cls.project = cls.root / "project"
 
         # A module that is a folder, with a source to compile
@@ -156,13 +152,9 @@ class BootstrapTests(unittest.TestCase):
         cls.run_checked(["git", "-C", str(cls.root / "tools"), "add", "--all"])
         cls.run_checked(["git", "-C", str(cls.root / "tools"), "-c", "user.name=yup", "-c", "user.email=yup@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message", "tools"])
 
-        cls.write("project/yup.yaml", MANIFEST.format(framework=FRAMEWORK.as_posix(), tools=(cls.root / "tools").as_posix()))
+        cls.write("project/yup.yaml", MANIFEST.format(framework=framework.as_posix(), tools=(cls.root / "tools").as_posix()))
         cls.write("project/CMakeLists.txt", CMAKELISTS)
         cls.write("project/source/main.cpp", MAIN)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.folder.cleanup()
 
     @classmethod
     def write(cls, path, text):
@@ -182,25 +174,22 @@ class BootstrapTests(unittest.TestCase):
         return subprocess.run(["cmake", "-S", ".", "-B", folder, *configuration, *args], cwd=self.project, capture_output=True, text=True, timeout=1800)
 
     def sync(self):
-        return json.loads(self.run_checked([BINARY, "sync", "--json"], cwd=self.project).stdout)
+        return json.loads(self.run_checked([self.binary, "sync", "--json"], cwd=self.project).stdout)
 
     def variables(self):
         lines = (self.project / "build/variables.txt").read_text().splitlines()
         return dict(line.split("=", 1) for line in lines)
 
-    # The tests share one build folder and run in the order of their names
-
     def test_1_a_synced_project_builds_and_runs(self):
         document = self.sync()
-        self.assertEqual(document["data"]["fetched"], ["acme_tools"])
-        self.assertTrue((self.project / ".yup/packages/acme_tools/.clang-format").exists())
+        assert document["data"]["fetched"] == ["acme_tools"]
+        assert (self.project / ".yup/packages/acme_tools/.clang-format").exists()
 
         configured = self.configure()
-        self.assertEqual(configured.returncode, 0, configured.stdout[-6000:] + configured.stderr[-6000:])
-        self.assertNotIn("yup: fetching", configured.stdout, "what yup sync fetched is used as it is")
+        assert configured.returncode == 0, configured.stdout[-6000:] + configured.stderr[-6000:]
+        assert "yup: fetching" not in configured.stdout, "what yup sync fetched is used as it is"
 
-        self.assertEqual(
-            self.variables(),
+        assert self.variables() == (
             {
                 "name": "Demo",
                 "bundle": "com.example.demo",
@@ -208,28 +197,27 @@ class BootstrapTests(unittest.TestCase):
                 "formats": "clap;vst3",
                 "modules": "yup_core;acme_hello;acme_tools",
                 "test": "yup_events",
-            },
-        )
+            })
 
         self.run_checked(["cmake", "--build", "build", "--config", "Release", "--parallel"], cwd=self.project)
 
         executables = [file for file in (self.project / "build").rglob("Demo*") if file.is_file() and file.suffix in ("", ".exe") and "CMakeFiles" not in file.parts]
-        self.assertEqual(len(executables), 1, executables)
-        self.assertEqual(self.run_checked([str(executables[0])]).stdout.strip(), "hello from a path HELLO 0.3.0")
+        assert len(executables) == 1, executables
+        assert self.run_checked([str(executables[0])]).stdout.strip() == "hello from a path HELLO 0.3.0"
 
     def test_1_b_a_plain_configure_builds_a_configuration(self):
         configured = self.configure(folder="build-plain", build_type=None)
-        self.assertEqual(configured.returncode, 0, configured.stdout[-6000:] + configured.stderr[-6000:])
+        assert configured.returncode == 0, configured.stdout[-6000:] + configured.stderr[-6000:]
 
         cache = (self.project / "build-plain/CMakeCache.txt").read_text()
 
         if "CMAKE_CONFIGURATION_TYPES:" not in cache:
-            self.assertIn("CMAKE_BUILD_TYPE:STRING=Debug", cache)
-            self.assertIn("yup: no CMAKE_BUILD_TYPE was given, building Debug", configured.stdout)
+            assert "CMAKE_BUILD_TYPE:STRING=Debug" in cache
+            assert "yup: no CMAKE_BUILD_TYPE was given, building Debug" in configured.stdout
 
         # A configuration that is asked for is the one that is built
-        self.assertNotIn("no CMAKE_BUILD_TYPE", self.configure(folder="build-plain").stdout)
-        self.assertIn("CMAKE_BUILD_TYPE:STRING=Release", (self.project / "build-plain/CMakeCache.txt").read_text())
+        assert "no CMAKE_BUILD_TYPE" not in self.configure(folder="build-plain").stdout
+        assert "CMAKE_BUILD_TYPE:STRING=Release" in (self.project / "build-plain/CMakeCache.txt").read_text()
 
     def test_2_a_fresh_clone_fetches_what_the_lock_pins(self):
         """Without .yup, as after a clone, CMake fetches the package and checks it against the lock."""
@@ -237,36 +225,36 @@ class BootstrapTests(unittest.TestCase):
         shutil.rmtree(self.project / "build")
 
         configured = self.configure()
-        self.assertEqual(configured.returncode, 0, configured.stdout[-6000:] + configured.stderr[-6000:])
-        self.assertIn("yup: fetching acme_tools", configured.stdout)
+        assert configured.returncode == 0, configured.stdout[-6000:] + configured.stderr[-6000:]
+        assert "yup: fetching acme_tools" in configured.stdout
 
         lock = json.loads((self.project / "yup.lock").read_text())
         package = next(package for package in lock["packages"] if package["name"] == "acme_tools")
         stamp = json.loads((self.project / ".yup/packages/acme_tools.json").read_text())
-        self.assertEqual(stamp, {"commit": package["commit"], "treeHash": package["treeHash"]})
-        self.assertEqual((self.project / ".yup/.gitignore").read_text(), "*\n")
-        self.assertFalse((self.project / ".yup/packages/acme_tools/.git").exists())
-        self.assertFalse((self.project / ".yup/tmp/acme_tools").exists())
+        assert stamp == {"commit": package["commit"], "treeHash": package["treeHash"]}
+        assert (self.project / ".yup/.gitignore").read_text() == "*\n"
+        assert not (self.project / ".yup/packages/acme_tools/.git").exists()
+        assert not (self.project / ".yup/tmp/acme_tools").exists()
 
         # The tool agrees with what CMake fetched and hashed
         data = self.sync()["data"]
-        self.assertEqual((data["lockChanged"], data["fetched"]), (False, []))
+        assert (data["lockChanged"], data["fetched"]) == (False, [])
 
     def test_3_a_changed_manifest_stops_the_build_until_it_is_synced(self):
         manifest = self.project / "yup.yaml"
         manifest.write_text(manifest.read_text() + "\n# A comment is a change too\n", newline="\n")
 
         configured = self.configure()
-        self.assertNotEqual(configured.returncode, 0)
-        self.assertIn("yup.yaml changed since yup.lock was written", configured.stderr)
+        assert configured.returncode != 0
+        assert "yup.yaml changed since yup.lock was written" in configured.stderr
 
         allowed = self.configure("-DYUP_ALLOW_STALE_LOCK=ON")
-        self.assertEqual(allowed.returncode, 0, allowed.stderr[-6000:])
-        self.assertIn("yup.yaml changed since yup.lock was written", allowed.stderr)
+        assert allowed.returncode == 0, allowed.stderr[-6000:]
+        assert "yup.yaml changed since yup.lock was written" in allowed.stderr
 
         self.sync()
         synced = self.configure("-DYUP_ALLOW_STALE_LOCK=OFF")
-        self.assertEqual(synced.returncode, 0, synced.stderr[-6000:])
+        assert synced.returncode == 0, synced.stderr[-6000:]
 
     def test_4_a_package_that_is_not_what_the_lock_pins_stops_the_build(self):
         lock_file = self.project / "yup.lock"
@@ -278,14 +266,11 @@ class BootstrapTests(unittest.TestCase):
         lock_file.write_text(json.dumps(lock, indent=2) + "\n", newline="\n")
 
         configured = self.configure()
-        self.assertNotEqual(configured.returncode, 0)
-        self.assertIn("acme_tools is not what yup.lock pins", configured.stderr)
-        self.assertFalse((self.project / ".yup/packages/acme_tools").exists())
+        assert configured.returncode != 0
+        assert "acme_tools is not what yup.lock pins" in configured.stderr
+        assert not (self.project / ".yup/packages/acme_tools").exists()
 
         lock_file.write_text(original, newline="\n")
         restored = self.configure()
-        self.assertEqual(restored.returncode, 0, restored.stderr[-6000:])
+        assert restored.returncode == 0, restored.stderr[-6000:]
 
-
-if __name__ == "__main__":
-    unittest.main()

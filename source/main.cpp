@@ -112,6 +112,21 @@ std::optional<String> findUnknownOption (const CliCommand& command, const Argume
 
 CliResult run (ArgumentList arguments, CliGlobalOptions& options, String& commandName)
 {
+    // What follows "--" is for what the command runs: no option of the tool is looked for in it
+    Array<ArgumentList::Argument> passedOn;
+
+    for (int i = 0; i < arguments.size(); ++i)
+    {
+        if (arguments[i].text != "--")
+            continue;
+
+        for (int j = i; j < arguments.size(); ++j)
+            passedOn.add (arguments[j]);
+
+        arguments.arguments.removeRange (i, arguments.size() - i);
+        break;
+    }
+
     if (auto error = takeGlobalOptions (arguments, options))
         return CliResult::fail (error->code, error->message, error->hint);
 
@@ -138,6 +153,9 @@ CliResult run (ArgumentList arguments, CliGlobalOptions& options, String& comman
     }
 
     commandName = command->name;
+
+    if (command->name != String ("help"))
+        arguments.arguments.addArray (passedOn);
 
     if (const auto option = findUnknownOption (*command, arguments))
         return CliResult::fail (CliErrorCode::usage,

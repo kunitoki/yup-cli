@@ -67,7 +67,8 @@ has no module yet:
 | Registry modules in projects: the resolver and the index over HTTP with a cache, `search`, `info`, `outdated`, `why` | Implemented |
 | Releases for macOS, Linux and Windows, the install scripts and `self update` | Implemented |
 | Publishing: `module new`, `publish`, `yank` | Implemented; no module was published with them yet |
-| Build wrappers (`build`, `run`, `test`, `doctor`), `mcp`, `schema`, shell completions | Next |
+| Build wrappers: `configure`, `build`, `run`, `test`, `clean`, `doctor` | Implemented, for the machine they run on |
+| `mcp`, `schema`, shell completions | Next |
 
 ## Design
 
@@ -87,11 +88,13 @@ one or more documents for each.
 ## Building
 
 Needs CMake 3.31 or later, a C++20 compiler, git and [`just`](https://github.com/casey/just).
-The tests need [`uv`](https://docs.astral.sh/uv/).
+The command line tests are run by [pytest](https://docs.pytest.org), in parallel,
+through [`uv`](https://docs.astral.sh/uv/), which fetches what `tests/requirements.txt` lists.
 
 ```sh
 just build      # fetches YUP at the pinned commit and builds build/yup
 just test       # builds, then runs the unit tests and tests/test_cli.py against the binary
+just test_cli -k resolver   # only the command line tests, with the arguments of pytest
 just check      # checks the schemas against the examples
 just run help
 ```

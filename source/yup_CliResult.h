@@ -134,6 +134,8 @@ struct CliResult
     std::optional<CliError> error;
     /** What the command tells besides its result, which did not keep it from succeeding. */
     std::vector<CliWarning> warnings;
+    /** The exit code of the process when the command succeeds: zero, or the one of the program `yup run` ran. */
+    int exitCode = 0;
 };
 
 /** Prints a result, as one JSON document or as text, and returns the exit code of the process.

@@ -96,6 +96,12 @@ const std::vector<CliOption>& getCliGlobalOptions();
 
 //==============================================================================
 CliCommand makeCliAddCommand();
+CliCommand makeCliBuildCommand();
+CliCommand makeCliCleanCommand();
+CliCommand makeCliConfigureCommand();
+CliCommand makeCliDoctorCommand();
+CliCommand makeCliRunCommand();
+CliCommand makeCliTestCommand();
 CliCommand makeCliGetCommand();
 CliCommand makeCliHelpCommand();
 CliCommand makeCliInitCommand();

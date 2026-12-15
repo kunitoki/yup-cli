@@ -57,6 +57,12 @@ bool isCliGitAvailable();
 /** Runs a program with its arguments and returns what it printed, or what it said when it failed. */
 yup::ResultValue<yup::String> runCliProcess (const yup::StringArray& command);
 
+/** Runs a program and passes on what it prints while it runs, to the standard output or to the standard error.
+
+    With `output`, what it prints is kept there instead of being passed on. Returns its exit code, or -1 when it can't be run.
+*/
+int runCliProcessShown (const yup::StringArray& command, bool toStandardOutput, yup::String* output = nullptr);
+
 /** Runs git with the arguments given and returns what it printed, or what it said when it failed. */
 yup::ResultValue<yup::String> runCliGit (const yup::StringArray& arguments);
 
