@@ -61,18 +61,6 @@ yup_add_module ("${yup_SOURCE_DIR}/modules/yup_yaml" "" "Modules")
 add_library (yup::yup_core ALIAS yup_core)
 add_library (yup::yup_yaml ALIAS yup_yaml)
 
-# ==== Prepare target
-yup_standalone_app (
-    TARGET_NAME ${target_name}
-    TARGET_PRODUCT_NAME yup
-    TARGET_VERSION ${target_version}
-    TARGET_IDE_GROUP "Tools"
-    TARGET_APP_NAMESPACE "audio.yup"
-    TARGET_CONSOLE ON
-    MODULES
-        yup::yup_core
-        yup::yup_yaml)
-
 # ==== Embed the CMake bootstrap the tool writes into projects, as the bytes of its text
 set (bootstrap_file "${CMAKE_CURRENT_LIST_DIR}/cmake/yup_bootstrap.cmake")
 set (generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -85,14 +73,46 @@ file (CONFIGURE
     CONTENT "static const unsigned char yupCliBootstrapData[] = { ${bootstrap_bytes} 0 };\n"
     @ONLY)
 
-# ==== Prepare sources
-file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
-source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources})
-target_sources (${target_name} PRIVATE ${sources})
-target_include_directories (${target_name} PRIVATE "${generated_dir}")
-target_compile_definitions (${target_name} PRIVATE YUP_CLI_VERSION="${target_version}")
+# ==== Library: the YUP modules and every source of the tool but its entry point, compiled once.
+#      The tool and its unit tests link it, and get its include folders and definitions from it
+set (library_target_name ${target_name}_library)
+set (entry_point "${CMAKE_CURRENT_LIST_DIR}/source/main.cpp")
 
-# ==== Unit tests: the sources of the tool but its entry point, with the tests of tests/unit
+file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
+list (REMOVE_ITEM sources "${entry_point}")
+file (GLOB headers "${CMAKE_CURRENT_LIST_DIR}/source/*.h")
+
+yup_standalone_app (
+    TARGET_NAME ${library_target_name}
+    TARGET_VERSION ${target_version}
+    TARGET_IDE_GROUP "Tools"
+    TARGET_CONSOLE ON
+    TARGET_STATIC_LIBRARY ON
+    DEFINITIONS
+        YUP_CLI_VERSION="${target_version}"
+    MODULES
+        yup::yup_core
+        yup::yup_yaml)
+
+source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources} ${headers})
+target_sources (${library_target_name} PRIVATE ${sources} ${headers})
+target_include_directories (${library_target_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/source" "${generated_dir}")
+
+# ==== Tool
+yup_standalone_app (
+    TARGET_NAME ${target_name}
+    TARGET_PRODUCT_NAME yup
+    TARGET_VERSION ${target_version}
+    TARGET_IDE_GROUP "Tools"
+    TARGET_APP_NAMESPACE "audio.yup"
+    TARGET_CONSOLE ON
+    MODULES
+        ${library_target_name})
+
+source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${entry_point})
+target_sources (${target_name} PRIVATE ${entry_point})
+
+# ==== Unit tests
 if (YUP_CLI_BUILD_TESTS)
     set (gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
@@ -111,20 +131,15 @@ if (YUP_CLI_BUILD_TESTS)
         TARGET_IDE_GROUP "Tests"
         TARGET_APP_NAMESPACE "audio.yup"
         TARGET_CONSOLE ON
+        DEFINITIONS
+            YUP_CLI_TEST_ROOT="${CMAKE_CURRENT_LIST_DIR}"
+            YUP_CLI_TEST_YUP_ROOT="${yup_SOURCE_DIR}"
         MODULES
-            yup::yup_core
-            yup::yup_yaml)
+            ${library_target_name}
+            GTest::gtest
+            GTest::gtest_main)
 
-    set (tested_sources ${sources})
-    list (REMOVE_ITEM tested_sources "${CMAKE_CURRENT_LIST_DIR}/source/main.cpp")
     file (GLOB test_sources "${CMAKE_CURRENT_LIST_DIR}/tests/unit/*.cpp")
-
     source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${test_sources})
-    target_sources (${tests_target_name} PRIVATE ${tested_sources} ${test_sources})
-    target_include_directories (${tests_target_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/source" "${generated_dir}")
-    target_link_libraries (${tests_target_name} PRIVATE GTest::gtest GTest::gtest_main)
-    target_compile_definitions (${tests_target_name} PRIVATE
-        YUP_CLI_VERSION="${target_version}"
-        YUP_CLI_TEST_ROOT="${CMAKE_CURRENT_LIST_DIR}"
-        YUP_CLI_TEST_YUP_ROOT="${yup_SOURCE_DIR}")
+    target_sources (${tests_target_name} PRIVATE ${test_sources})
 endif()

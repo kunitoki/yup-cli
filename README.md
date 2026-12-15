@@ -105,7 +105,7 @@ fetching it. The pinned commit is `YUP_CLI_YUP_COMMIT` in `CMakeLists.txt`.
 ## Layout
 
 ```
-source/         the tool
+source/         the tool: a static library compiled once, linked by the binary (main.cpp) and by the unit tests
 tests/          unit tests (tests/unit) and command line tests, run against the built binary
 docs/design/    the specifications
 schemas/        JSON Schemas of the formats
