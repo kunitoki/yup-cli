@@ -25,7 +25,7 @@ They can be given before or after the command.
 | `--json` | Print one JSON document on stdout instead of text. |
 | `--directory <dir>`, `-C <dir>` | Run as if started in that folder. |
 | `--quiet`, `-q` | Only print results and errors. |
-| `--verbose`, `-v` | Print what is run and fetched. |
+| `--verbose`, `-v` | Print what is run and fetched, a line each, on stderr. |
 | `--color <auto\|always\|never>` | Colors on stderr and stdout. `auto` uses them on a terminal. |
 | `--no-input` | Never prompt. |
 | `--offline` | Never use the network: only caches and what is already fetched. |
@@ -57,6 +57,26 @@ The project is found by walking up from the working folder to the first
 A command prompts only when stdin and stdout are terminals and none of `--json`,
 `--no-input`, `YUP_NO_INPUT` and `CI` is given. Otherwise a missing value is a
 `usage` error that names the option to pass.
+
+## Progress
+
+What takes time is git and the network: fetching the framework and the modules,
+listing releases, reading a registry, downloading a release of the tool.
+
+- **On a terminal**, the step a command is at is one line of stderr, redrawn
+  while it lasts with how far it is and, after a few seconds, how long it has
+  lasted, then erased: nothing of it is left once the command ends.
+
+  ```
+  / Fetching github.com/kunitoki/yup at 7ba2d41: Receiving objects: 45% (8s)
+  ```
+
+- **Anywhere else, nothing.** The line is only drawn when stderr is a terminal
+  and none of `--json`, `--quiet`, `--no-input`, `YUP_NO_INPUT`, `CI` and
+  `TERM=dumb` is given: a program, an agent or a CI log never gets it, and
+  stdout never does.
+- **`--verbose`** prints each step as a line of stderr instead, on a terminal
+  or not, for a log that tells what was fetched.
 
 ## Exit codes
 

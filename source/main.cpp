@@ -20,6 +20,7 @@
 */
 
 #include "yup_CliCommand.h"
+#include "yup_CliProgress.h"
 
 #include <algorithm>
 #include <exception>
@@ -66,6 +67,18 @@ std::optional<CliError> takeGlobalOptions (ArgumentList& arguments, CliGlobalOpt
     }
 
     return std::nullopt;
+}
+
+/** What a command is doing is told to a person at a terminal, and to who asks with --verbose: never to a program. */
+CliProgressMode getProgressMode (const CliGlobalOptions& options)
+{
+    if (options.quiet)
+        return CliProgressMode::none;
+
+    if (options.verbose)
+        return CliProgressMode::lines;
+
+    return ! options.json && ! options.noInput && isCliTerminal() ? CliProgressMode::animated : CliProgressMode::none;
 }
 
 /** Finds the command the first arguments name, trying the longest name first, and takes its name out of them. */
@@ -129,6 +142,8 @@ CliResult run (ArgumentList arguments, CliGlobalOptions& options, String& comman
 
     if (auto error = takeGlobalOptions (arguments, options))
         return CliResult::fail (error->code, error->message, error->hint);
+
+    setCliProgressMode (getProgressMode (options));
 
     const auto wantsHelp = arguments.removeOptionIfFound ("--help|-h");
     const auto wantsVersion = arguments.removeOptionIfFound ("--version|-V");

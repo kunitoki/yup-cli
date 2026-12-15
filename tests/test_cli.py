@@ -136,11 +136,45 @@ class Workspace:
         self.servers.append(server)
         return server
 
-    def run_tool(self, *args, env=None, timeout=60, stdin=None):
+    def environment_of(self, env=None):
+        """The environment the tool runs with: nothing of the machine tells it how to behave."""
         environment = {key: value for key, value in os.environ.items() if key not in ("CI", "NO_COLOR") and not key.startswith("YUP_")}
         environment.update({"YUP_HOME": str(self.root / "home"), "YUP_REGISTRY": str(self.root / "empty-index")})
         environment.update(env or {})
-        return subprocess.run([self.binary, *args], cwd=self.root, env=environment, input=stdin, capture_output=True, text=True, timeout=timeout)
+        return environment
+
+    def run_tool(self, *args, env=None, timeout=60, stdin=None):
+        return subprocess.run([self.binary, *args], cwd=self.root, env=self.environment_of(env), input=stdin, capture_output=True, text=True, timeout=timeout)
+
+    def run_on_terminal(self, *args, env=None, columns=300):
+        """Runs the tool with a terminal as its standard error: returns its exit code, its output and what the terminal was sent."""
+        import fcntl
+        import pty
+        import termios
+
+        terminal, standard_error = pty.openpty()
+        fcntl.ioctl(standard_error, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        process = subprocess.Popen([self.binary, *args], cwd=self.root, env=self.environment_of({"TERM": "xterm", **(env or {})}),
+                                   stdout=subprocess.PIPE, stderr=standard_error, text=True)
+        os.close(standard_error)
+        sent = b""
+
+        # The terminal ends when the tool does: by an error on Linux, by nothing left to read on macOS
+        while True:
+            try:
+                chunk = os.read(terminal, 65536)
+            except OSError:
+                break
+
+            if not chunk:
+                break
+
+            sent += chunk
+
+        os.close(terminal)
+        output = process.stdout.read()
+        process.stdout.close()
+        return process.wait(timeout=60), output, sent.decode()
 
     def mcp(self, *requests):
         """Sends requests to `yup mcp`, each a method with its params, and returns the result of each."""
@@ -579,6 +613,53 @@ class TestProject(ProjectWorkspace):
         assert lock["dependencies"] == ["yup_gui", "acme_gain"]
         assert lock["packages"] == (
             [{"name": "acme_gain", "vendor": "acme", "version": "1.2.3", "source": "path", "path": "../acme_gain", "dependencies": ["yup_core"]}])
+
+    @pytest.mark.skipif(os.name == "nt", reason="the test makes a terminal as POSIX does")
+    def test_progress_is_drawn_on_a_terminal_and_nowhere_else(self):
+        self.make_package("sources/acme_gain")
+        commit = self.commit(self.root / "sources/acme_gain")
+        self.write_manifest(f'  yup_gui:\n  acme_gain: {{ git: "{self.root / "sources/acme_gain"}", rev: "{commit}" }}\n')
+
+        # A fetch that lasts long enough to be told
+        self.write("slow-git", '#!/bin/sh\ncase " $* " in *" fetch "*) sleep 0.5 ;; esac\nexec git "$@"\n')
+        os.chmod(self.root / "slow-git", 0o755)
+        slow = {"YUP_GIT": str(self.root / "slow-git")}
+
+        def sync(*args, env=None, **options):
+            shutil.rmtree(self.project / ".yup", ignore_errors=True)
+            code, output, sent = self.run_on_terminal("-C", "project", "sync", *args, env={**slow, **(env or {})}, **options)
+            assert code == 0, output + sent
+            assert (self.project / ".yup/packages/acme_gain/acme_gain.h").is_file()
+            return output, sent
+
+        # On a terminal the step is one line, drawn over itself and erased at the end: the result is not touched
+        output, sent = sync()
+        assert re.search(rf"\r[-\\|/] Fetching {re.escape(str(self.root))}/sources/acme_gain at {commit[:7]}", sent)
+        assert re.search(r"\r +\r$", sent)
+        assert "\n" not in sent
+        assert output.startswith("Locked ") or output.startswith("The lock")
+        assert "Fetching" not in output and "\r" not in output
+
+        # A line never wraps: it is cut to the width of the terminal
+        drawn = [line for line in sync(columns=40)[1].split("\r") if line.strip()]
+        assert drawn and all(len(line) == 39 and line[2:].startswith("Fetching /") for line in drawn)
+
+        # A program, an agent or a CI log is sent nothing, even with a terminal
+        assert sync("--json")[1] == ""
+        assert sync("--quiet")[1] == ""
+        assert sync("--no-input")[1] == ""
+        assert sync(env={"CI": "true"})[1] == ""
+        assert sync(env={"YUP_NO_INPUT": "1"})[1] == ""
+        assert sync(env={"TERM": "dumb"})[1] == ""
+
+        # Without a terminal nothing is drawn, and --verbose tells each step as a line
+        shutil.rmtree(self.project / ".yup")
+        assert self.run_tool("-C", "project", "sync", env=slow).stderr == ""
+
+        shutil.rmtree(self.project / ".yup")
+        result = self.run_tool("-C", "project", "sync", "--verbose", env=slow)
+        assert result.stderr == f"Fetching {self.root}/sources/acme_gain at {commit[:7]}\n"
+        assert sync("--verbose")[1].replace("\r\n", "\n") == result.stderr
 
     def test_sync_writes_the_bootstrap_and_keeps_the_store_out_of_git(self):
         self.write_manifest()

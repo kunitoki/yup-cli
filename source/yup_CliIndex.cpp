@@ -20,6 +20,7 @@
 */
 
 #include "yup_CliIndex.h"
+#include "yup_CliProgress.h"
 #include "yup_CliVersion.h"
 
 using namespace yup;
@@ -54,6 +55,7 @@ String getCliDefaultRegistry()
 
 Result downloadCliFile (const String& address, const File& destination)
 {
+    CliStep step ("Downloading " + address);
     int status = 0;
 
     const auto stream = URL (address).createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
@@ -67,8 +69,26 @@ Result downloadCliFile (const String& address, const File& destination)
     destination.deleteFile();
     FileOutputStream output (destination);
 
-    if (! output.openedOk() || output.writeFromInputStream (*stream, -1) < 0)
+    if (! output.openedOk())
         return Result::fail ("can't write " + destination.getFullPathName());
+
+    const auto total = stream->getTotalLength();
+    int64 numWritten = 0;
+    char buffer[16384];
+
+    for (;;)
+    {
+        const auto numRead = stream->read (buffer, (int) sizeof (buffer));
+
+        if (numRead <= 0)
+            break;
+
+        if (! output.write (buffer, (size_t) numRead))
+            return Result::fail ("can't write " + destination.getFullPathName());
+
+        numWritten += numRead;
+        step.setDetail (total > 0 ? String (numWritten * 100 / total) + "%" : File::descriptionOfSizeInBytes (numWritten));
+    }
 
     return Result::ok();
 }
@@ -152,6 +172,7 @@ CliOutcome<String> CliIndex::download (const String& path) const
         return cached.loadFileAsString();
     }
 
+    const CliStep step ("Reading " + address);
     int status = 0;
     StringPairArray responseHeaders;
 

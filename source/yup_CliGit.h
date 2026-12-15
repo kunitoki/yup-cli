@@ -21,7 +21,7 @@
 
 #pragma once
 
-#include <yup_core/yup_core.h>
+#include "yup_CliProgress.h"
 
 #include <vector>
 
@@ -54,8 +54,14 @@ struct CliScopedFolder
 /** Whether git can be run: the executable of the YUP_GIT environment variable, or "git". */
 bool isCliGitAvailable();
 
-/** Runs a program with its arguments and returns what it printed, or what it said when it failed. */
-yup::ResultValue<yup::String> runCliProcess (const yup::StringArray& command);
+/** Runs a program with its arguments and returns what it printed, or what it said when it failed.
+
+    With a step, what the program prints about its own progress is told as how far the step is, while it runs.
+*/
+yup::ResultValue<yup::String> runCliProcess (const yup::StringArray& command, CliStep* step = nullptr);
+
+/** What a program last printed about its progress, as git does with --progress: "Receiving objects: 45%". */
+yup::String getCliProgressDetail (const yup::String& output);
 
 /** Runs a program and passes on what it prints while it runs, to the standard output or to the standard error.
 
@@ -64,7 +70,7 @@ yup::ResultValue<yup::String> runCliProcess (const yup::StringArray& command);
 int runCliProcessShown (const yup::StringArray& command, bool toStandardOutput, yup::String* output = nullptr);
 
 /** Runs git with the arguments given and returns what it printed, or what it said when it failed. */
-yup::ResultValue<yup::String> runCliGit (const yup::StringArray& arguments);
+yup::ResultValue<yup::String> runCliGit (const yup::StringArray& arguments, CliStep* step = nullptr);
 
 //==============================================================================
 /** A tag of a repository, with the commit it points to. */

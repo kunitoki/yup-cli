@@ -529,8 +529,12 @@ ResultValue<std::vector<CliFrameworkRelease>> listCliFrameworkReleases (const St
     if (! scratch.folder.createDirectory().wasOk() || git ({ "init", "--quiet" }).failed())
         return makeResultValueFail ("can't create a repository in " + path);
 
+    CliStep step ("Reading the releases of YUP");
+
     for (auto& release : releases)
     {
+        step.setDetail (release.version);
+
         if (const auto fetched = git ({ "fetch", "--quiet", "--depth", "1", "--filter=blob:none", repository, release.commit }); fetched.failed())
             return makeResultValueFail (fetched.getErrorMessage());
 

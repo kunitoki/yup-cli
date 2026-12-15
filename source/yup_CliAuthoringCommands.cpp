@@ -162,6 +162,8 @@ CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const Stri
     if (! checkout.upstream.startsWith ("https://") || name.isEmpty() || host.length() < 9)
         return makeError (CliErrorCode::notFound, "the registry " + index.getLocation() + " does not tell the repository it is made from", hint);
 
+    const CliStep step ("Preparing a fork of " + checkout.upstream);
+
     if (const auto forked = runGh ({ "repo", "fork", checkout.upstream, "--clone=false" }); forked.failed())
         return makeError (CliErrorCode::network, "can't fork " + checkout.upstream + ": " + forked.getErrorMessage(), hint);
 
@@ -209,6 +211,8 @@ bool writeRegistryFiles (const File& folder, const std::vector<RegistryFile>& fi
 /** Commits the change of a checkout made with gh, pushes it to the fork and opens the pull request. Returns its address. */
 CliOutcome<String> openPullRequest (const RegistryCheckout& checkout, const String& title, const String& body)
 {
+    const CliStep step ("Opening the pull request");
+
     for (const auto& step : { StringArray { "add", "--all" },
                               StringArray { "commit", "--quiet", "--message", title.toRawUTF8() },
                               StringArray { "push", "--quiet", "--force", "origin", checkout.branch.toRawUTF8() } })

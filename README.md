@@ -19,7 +19,7 @@ yup build
 
 It is one self-contained binary, written in C++ on YUP itself, and built to be
 driven by people and by programs: every command has a `--json` output, stable
-exit codes and no prompt unless it runs on a terminal.
+exit codes, and no prompt nor progress line unless it runs on a terminal.
 
 The rule that keeps it simple: **the CLI resolves, CMake builds.** `yup` turns
 `yup.yaml` into a pinned `yup.lock`, and one CMake file committed in the project

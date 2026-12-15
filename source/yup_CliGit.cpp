@@ -81,6 +81,25 @@ StringArray toArguments (std::initializer_list<String> arguments)
     return result;
 }
 
+/** A repository as a step tells it: without what every address has. */
+String describeRepository (const String& repository)
+{
+    const auto address = repository.contains ("://") ? repository.fromFirstOccurrenceOf ("://", false, false) : repository;
+    return address.endsWith (".git") ? address.dropLastCharacters (4) : address;
+}
+
+/** What a program that also printed its progress said when it failed: its errors, without the progress. */
+String getFailure (const String& output)
+{
+    StringArray errors;
+
+    for (const auto& line : StringArray::fromTokens (output, "\r\n", {}))
+        if (line.startsWith ("fatal:") || line.startsWith ("error:"))
+            errors.add (line.trim());
+
+    return errors.isEmpty() ? output.trim() : errors.joinIntoString ("\n");
+}
+
 /** The lines of `git ls-remote`: a commit, a tab and a reference. */
 std::vector<CliGitTag> parseReferences (const String& output)
 {
@@ -114,20 +133,74 @@ bool isCliGitAvailable()
     return runCliGit ({ "--version" }).wasOk();
 }
 
-ResultValue<String> runCliProcess (const StringArray& command)
+ResultValue<String> runCliProcess (const StringArray& command, CliStep* step)
 {
     ChildProcess process;
 
     if (! process.start (command))
         return makeResultValueFail ("can't run " + command[0]);
 
-    const auto output = process.readAllProcessOutput();
+    String output;
+
+    if (step == nullptr)
+    {
+        output = process.readAllProcessOutput();
+    }
+    else
+    {
+        MemoryOutputStream kept;
+        char buffer[4096];
+
+        for (;;)
+        {
+            const auto numRead = process.readProcessOutput (buffer, (int) sizeof (buffer));
+
+            if (numRead <= 0)
+                break;
+
+            kept.write (buffer, (size_t) numRead);
+
+            if (const auto detail = getCliProgressDetail (String::fromUTF8 (buffer, numRead)); detail.isNotEmpty())
+                step->setDetail (detail);
+        }
+
+        output = kept.toString();
+    }
+
     process.waitForProcessToFinish (-1);
 
     if (process.getExitCode() != 0)
-        return makeResultValueFail (output.trim().isNotEmpty() ? output.trim() : command.joinIntoString (" ") + " failed");
+    {
+        const auto failure = step == nullptr ? output.trim() : getFailure (output);
+        return makeResultValueFail (failure.isNotEmpty() ? failure : command.joinIntoString (" ") + " failed");
+    }
 
     return makeResultValueOk (output);
+}
+
+String getCliProgressDetail (const String& output)
+{
+    // Progress is a line written over and over, with how far it is in percent: the last one that is whole tells the most
+    const auto lines = StringArray::fromTokens (output, "\r\n", {});
+    const auto endsWithLine = output.endsWithChar ('\r') || output.endsWithChar ('\n');
+
+    for (int i = lines.size(); --i >= 0;)
+    {
+        const auto line = lines[i].trim();
+        const auto isCut = i == lines.size() - 1 && i > 0 && ! endsWithLine;
+
+        if (isCut || ! line.containsChar ('%'))
+            continue;
+
+        // "remote: Counting objects:  45% (9/20), 1.2 MiB | 3.4 MiB/s" is told as "Counting objects: 45%"
+        const auto text = line.startsWith ("remote: ") ? line.substring (8) : line;
+        auto words = StringArray::fromTokens (text.upToFirstOccurrenceOf (" (", false, false).upToFirstOccurrenceOf (", ", false, false), " ", {});
+        words.removeEmptyStrings();
+
+        return words.joinIntoString (" ");
+    }
+
+    return {};
 }
 
 int runCliProcessShown (const StringArray& command, bool toStandardOutput, String* output)
@@ -168,19 +241,20 @@ int runCliProcessShown (const StringArray& command, bool toStandardOutput, Strin
     return (int) process.getExitCode();
 }
 
-ResultValue<String> runCliGit (const StringArray& arguments)
+ResultValue<String> runCliGit (const StringArray& arguments, CliStep* step)
 {
     StringArray command;
     command.add (getGitExecutable());
     command.addArray (arguments);
 
-    return runCliProcess (command);
+    return runCliProcess (command, step);
 }
 
 //==============================================================================
 
 ResultValue<std::vector<CliGitTag>> listCliGitTags (const String& repository)
 {
+    const CliStep step ("Listing the tags of " + describeRepository (repository));
     const auto output = runCliGit (toArguments ({ "ls-remote", "--tags", repository }));
     if (output.failed())
         return makeResultValueFail (output.getErrorMessage());
@@ -204,6 +278,7 @@ ResultValue<std::vector<CliGitTag>> listCliGitTags (const String& repository)
 
 ResultValue<String> findCliGitCommit (const String& repository, const String& reference)
 {
+    const CliStep step ("Finding " + reference.fromLastOccurrenceOf ("/", false, false) + " of " + describeRepository (repository));
     const auto output = runCliGit (toArguments ({ "ls-remote", repository, reference, reference + "^{}" }));
     if (output.failed())
         return makeResultValueFail (output.getErrorMessage());
@@ -227,16 +302,20 @@ Result checkoutCliGitCommit (const String& repository, const String& commit, con
 
     const auto path = folder.getFullPathName();
 
-    const StringArray steps[] = {
+    // git tells how far it is when it is asked to, which is only worth it when that is shown
+    CliStep step ("Fetching " + describeRepository (repository) + " at " + commit.substring (0, 7));
+    const auto verbosity = CliStep::showsDetails() ? "--progress" : "--quiet";
+
+    const StringArray commands[] = {
         toArguments ({ "-C", path, "init", "--quiet" }),
         toArguments ({ "-C", path, "config", "core.autocrlf", "false" }),
         toArguments ({ "-C", path, "config", "core.eol", "lf" }),
-        toArguments ({ "-C", path, "fetch", "--quiet", "--depth", "1", repository, commit }),
-        toArguments ({ "-C", path, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD" })
+        toArguments ({ "-C", path, "fetch", verbosity, "--depth", "1", repository, commit }),
+        toArguments ({ "-C", path, "-c", "advice.detachedHead=false", "checkout", verbosity, "FETCH_HEAD" })
     };
 
-    for (const auto& step : steps)
-        if (const auto output = runCliGit (step); output.failed())
+    for (const auto& command : commands)
+        if (const auto output = runCliGit (command, CliStep::showsDetails() ? &step : nullptr); output.failed())
             return Result::fail (output.getErrorMessage());
 
     return Result::ok();
