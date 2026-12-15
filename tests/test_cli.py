@@ -2775,8 +2775,10 @@ class TestAgentSurface(Workspace):
                                           "end\n"
                                           f"{cases}\n", "fish")
 
-        # fish lists what completes in the order of the alphabet
-        assert completed == [sorted(expected) for _, expected in self.COMPLETIONS]
+        # Some fish versions also return fuzzy matches, e.g. --tag for --g.
+        prefixes = [[name for name in names if name.startswith(words[-1])]
+                    for names, (words, _) in zip(completed, self.COMPLETIONS)]
+        assert prefixes == [sorted(expected) for _, expected in self.COMPLETIONS]
 
     @pytest.mark.skipif(not shutil.which("pwsh"), reason="there is no PowerShell")
     def test_powershell_completes(self):
