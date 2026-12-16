@@ -23,6 +23,7 @@
 #include "yup_CliProgress.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 
 using namespace yup;
@@ -33,6 +34,33 @@ namespace
 bool isEnvironmentSet (const char* name)
 {
     return SystemStats::getEnvironmentVariable (name, {}).isNotEmpty();
+}
+
+bool applyGitHubEnvironment()
+{
+    const auto environment = SystemStats::getEnvironmentVariables();
+
+    for (const auto& key : environment.getAllKeys())
+    {
+        if (! key.startsWith ("YUP_GH_") || key.length() == 7)
+            continue;
+
+        const auto value = environment.getValue (key, {});
+
+        if (value.isEmpty())
+            continue;
+
+        const auto name = key.substring (4);
+#if YUP_WINDOWS
+        if (! SystemStats::setEnvironmentVariable (name, value))
+#else
+        // YUP's POSIX setter currently returns false on success.
+        if (SystemStats::setEnvironmentVariable (name, value))
+#endif
+            return false;
+    }
+
+    return true;
 }
 
 /** Takes the global options out of the arguments, wherever they are, and applies the ones that act at once. */
@@ -179,6 +207,9 @@ CliResult run (ArgumentList arguments, CliGlobalOptions& options, String& comman
 
     try
     {
+        if (! applyGitHubEnvironment())
+            return CliResult::fail (CliErrorCode::internal, "can't apply YUP_GH_* environment overrides");
+
         return command->run ({ options, arguments });
     }
     catch (const std::exception& exception)

@@ -48,6 +48,7 @@ The project is found by walking up from the working folder to the first
 | `YUP_NO_INPUT`, `CI` | Set is `--no-input`. |
 | `NO_COLOR` | Set is `--color never`. |
 | `YUP_GIT`, `YUP_GH`, `YUP_CMAKE` | The `git`, `gh` and `cmake` executables to run. `ctest` is the one next to `cmake`. |
+| `YUP_GH_*` | Nonempty values override the corresponding `GH_*` variables for `yup` and all its subprocesses, including Git credential helpers and build tools. Empty or missing overrides leave inherited values unchanged. |
 
 `YUP_HOME` holds `cache/git` (bare clones, shared by every project),
 `cache/index` (registry indexes with their ETags) and `cache/templates`.
@@ -235,6 +236,13 @@ Both commands open the pull request with `gh`, the command of GitHub: they fork
 the repository the index of the registry names, clone the fork in
 `YUP_HOME/cache/publish`, commit the change on a branch made from the registry
 as it is, push it and run `gh pr create`. `YUP_GH` is the `gh` to run.
+
+Setting the host alone does not change the token. To use a token with permission
+to fork the registry without changing `GH_TOKEN` in your shell:
+
+```sh
+YUP_GH_HOST=github.com YUP_GH_TOKEN="${MARKETPLACE_TOKEN:?}" yup publish bullet3 --hosted
+```
 
 With `--registry-dir <checkout>` they write the change in a checkout of the
 registry and stop there, for a pull request made by hand: this needs no `gh`.

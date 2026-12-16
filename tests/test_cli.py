@@ -2521,13 +2521,27 @@ class TestAuthoring(RegistryWorkspace):
         fork = self.root / "fork"
         subprocess.run(["git", "clone", "--quiet", str(self.market), str(fork)], check=True, capture_output=True)
 
-        self.write("bin/gh", "#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
+        check_environment = ("#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n"
+                             "assert os.environ['GH_TOKEN'] == 'marketplace-token'\n"
+                             "assert os.environ['GH_HOST'] == 'git.example'\n"
+                             "assert os.environ['GH_CUSTOM'] == 'a=b'\n"
+                             "assert os.environ['GH_EMPTY'] == 'inherited'\n"
+                             "assert os.environ['GH_UNCHANGED'] == 'original'\n")
+        self.write("bin/git-wrapper", check_environment + "os.execvp('git', ['git', *sys.argv[1:]])\n")
+        (self.root / "bin/git-wrapper").chmod(0o755)
+        self.write("bin/gh", check_environment +
                              "with (Path(__file__).parent / 'gh.log').open('a') as log:\n    log.write(' '.join(sys.argv[1:]) + '\\n')\n"
                              "print('tester' if sys.argv[1] == 'api' else 'https://git.example/hub/market/pull/7' if sys.argv[1] == 'pr' else '')\n")
         (self.root / "bin/gh").chmod(0o755)
 
         self.environment.update({
             "YUP_GH": str(self.root / "bin/gh"),
+            "YUP_GIT": str(self.root / "bin/git-wrapper"),
+            "GH_TOKEN": "other-token", "YUP_GH_TOKEN": "marketplace-token",
+            "GH_HOST": "other.example", "YUP_GH_HOST": "git.example",
+            "YUP_GH_CUSTOM": "a=b",
+            "GH_EMPTY": "inherited", "YUP_GH_EMPTY": "",
+            "GH_UNCHANGED": "original",
             "YUP_REGISTRY": str(self.root / "index"),
             "GIT_CONFIG_COUNT": "3",
             "GIT_CONFIG_KEY_1": f"url.{self.market.as_posix()}.insteadOf", "GIT_CONFIG_VALUE_1": "https://git.example/hub/market.git",
