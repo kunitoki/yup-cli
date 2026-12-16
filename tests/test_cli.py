@@ -2491,7 +2491,9 @@ class TestAuthoring(RegistryWorkspace):
         self.write("acme_filter/LICENSE", "MIT\n")
         assert "is not in a git repository" in self.tool("publish", "acme_filter", "--registry-dir", "market", exit_code=2)["error"]["message"]
         assert self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "framework", exit_code=10)["error"]["code"] == "not_found"
-        assert self.tool("publish", "acme_filter", "--hosted", exit_code=8, env={"YUP_GH": "nowhere"})["error"]["code"] == "toolchain_missing"
+        self.write("index/config.json", '{"index": 1, "repository": "https://git.example/hub/market.git"}')
+        env = {"YUP_GH": "nowhere", "YUP_REGISTRY": str(self.root / "index")}
+        assert self.tool("publish", "acme_filter", "--hosted", exit_code=8, env=env)["error"]["code"] == "toolchain_missing"
 
     # ==== yank
 
@@ -2531,7 +2533,7 @@ class TestAuthoring(RegistryWorkspace):
         (self.root / "bin/git-wrapper").chmod(0o755)
         self.write("bin/gh", check_environment +
                              "with (Path(__file__).parent / 'gh.log').open('a') as log:\n    log.write(' '.join(sys.argv[1:]) + '\\n')\n"
-                             "print('tester' if sys.argv[1] == 'api' else 'https://git.example/hub/market/pull/7' if sys.argv[1] == 'pr' else '')\n")
+                             "print(os.environ.get('TEST_LOGIN', 'tester') if sys.argv[1] == 'api' else 'https://git.example/hub/market/pull/7' if sys.argv[1] == 'pr' else '')\n")
         (self.root / "bin/gh").chmod(0o755)
 
         self.environment.update({
@@ -2562,13 +2564,22 @@ class TestAuthoring(RegistryWorkspace):
         assert self.git(fork, "show", f"{branch}:registry/vendors/beta.yaml") == 'name: "Beta Audio"\nowners: [tester]'
 
         log = (self.root / "bin/gh.log").read_text().splitlines()
-        assert log[:2] == ["api user --jq .login", "repo fork https://git.example/hub/market --clone=false"]
+        assert log[:2] == ["api user --hostname git.example --jq .login", "repo fork https://git.example/hub/market --clone=false"]
         assert log[2].startswith(f"pr create --repo https://git.example/hub/market --head tester:{branch} --title beta_delay 0.1.0 --body "), log[2]
 
         # A second change starts from the registry again, in the same clone
         assert self.run_tool("yank", "acme_gain@1.2.3", "--reason", "It crashes", env=self.environment).stdout == "Opened https://git.example/hub/market/pull/7\nIt is checked, then approved by a maintainer of the registry before it is merged.\n"
         assert self.git(fork, "show", "--name-only", "--format=%s", "yank/acme_gain-1.2.3").split() == ["Yank", "acme_gain", "1.2.3", "registry/modules/acme_gain/versions/1.2.3.yaml"]
         assert self.tool("publish", "work/beta_delay", "--hosted", "--offline", exit_code=5)["error"]["code"] == "network"
+
+        # The owner reuses the clone, but pushes to the registry rather than its cached origin.
+        self.environment["TEST_LOGIN"] = "hub"
+        (self.root / "bin/gh.log").unlink()
+        self.tool("publish", "work/beta_delay", "--hosted", "--vendor-name", "Beta Audio")
+        assert self.git(self.market, "show", f"{branch}:registry/vendors/beta.yaml") == 'name: "Beta Audio"\nowners: [hub]'
+        log = (self.root / "bin/gh.log").read_text().splitlines()
+        assert log[0] == "api user --hostname git.example --jq .login"
+        assert log[1].startswith(f"pr create --repo https://git.example/hub/market --head {branch} --title ")
 
 
 class TestBuild(ProjectWorkspace):

@@ -119,10 +119,11 @@ struct RegistryCheckout
     File folder;
 
     /** The repository of the registry, the login of who publishes and the branch of the change: empty when the checkout is the one of the user. */
-    String upstream, login, branch;
+    String upstream, login, branch, remote;
+    bool isOwner = false;
 };
 
-/** The checkout of the registry to change: the one given, or a clone of the fork of the user made with gh. */
+/** The checkout to change: the one given, or a clone of the registry or the user's fork. */
 CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const String& registryFolder, const String& branch)
 {
     RegistryCheckout checkout;
@@ -142,10 +143,6 @@ CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const Stri
     if (context.options.offline)
         return makeError (CliErrorCode::network, "a pull request can't be opened offline", hint);
 
-    const auto login = runGh ({ "api", "user", "--jq", ".login" });
-    if (login.failed())
-        return makeError (CliErrorCode::toolchainMissing, "gh, the command of GitHub, is needed to open the pull request, signed in with gh auth login", hint);
-
     // The repository of the registry is told by its index, and the fork of the user has its name
     CliIndex index (getCliDefaultRegistry(), false);
     const auto config = index.read ("config.json");
@@ -153,7 +150,6 @@ CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const Stri
         return *config.error;
 
     checkout.upstream = (*config.value)["repository"].toString().trimCharactersAtEnd ("/").upToLastOccurrenceOf (".git", false, false);
-    checkout.login = login.getReference().trim();
     checkout.branch = branch;
 
     const auto name = checkout.upstream.fromLastOccurrenceOf ("/", false, false);
@@ -162,10 +158,21 @@ CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const Stri
     if (! checkout.upstream.startsWith ("https://") || name.isEmpty() || host.length() < 9)
         return makeError (CliErrorCode::notFound, "the registry " + index.getLocation() + " does not tell the repository it is made from", hint);
 
-    const CliStep step ("Preparing a fork of " + checkout.upstream);
+    const auto login = runGh ({ "api", "user", "--hostname", host.fromFirstOccurrenceOf ("://", false, false), "--jq", ".login" });
+    if (login.failed() || login.getReference().trim().isEmpty())
+        return makeError (CliErrorCode::toolchainMissing, "gh, the command of GitHub, is needed to open the pull request, signed in with gh auth login", hint);
 
-    if (const auto forked = runGh ({ "repo", "fork", checkout.upstream, "--clone=false" }); forked.failed())
-        return makeError (CliErrorCode::network, "can't fork " + checkout.upstream + ": " + forked.getErrorMessage(), hint);
+    checkout.login = login.getReference().trim();
+    checkout.remote = host + "/" + checkout.login + "/" + name + ".git";
+    checkout.isOwner = checkout.remote.equalsIgnoreCase (checkout.upstream + ".git");
+
+    const CliStep step ("Preparing a checkout of " + checkout.upstream);
+
+    if (! checkout.isOwner)
+    {
+        if (const auto forked = runGh ({ "repo", "fork", checkout.upstream, "--clone=false" }); forked.failed())
+            return makeError (CliErrorCode::network, "can't fork " + checkout.upstream + ": " + forked.getErrorMessage(), hint);
+    }
 
     checkout.folder = getCliHomeFolder().getChildFile ("cache/publish").getChildFile (name);
 
@@ -173,8 +180,8 @@ CliOutcome<RegistryCheckout> openRegistry (const CliContext& context, const Stri
     {
         deleteCliFolder (checkout.folder);
 
-        if (const auto cloned = runCliGit (StringArray { "clone", "--quiet", (host + "/" + checkout.login + "/" + name + ".git").toRawUTF8(), checkout.folder.getFullPathName().toRawUTF8() }); cloned.failed())
-            return makeError (CliErrorCode::network, "can't clone the fork of the registry: " + cloned.getErrorMessage(), hint);
+        if (const auto cloned = runCliGit (StringArray { "clone", "--quiet", checkout.remote.toRawUTF8(), checkout.folder.getFullPathName().toRawUTF8() }); cloned.failed())
+            return makeError (CliErrorCode::network, "can't clone " + checkout.remote + ": " + cloned.getErrorMessage(), hint);
     }
 
     // The change starts from the registry as it is now, whatever the fork has
@@ -208,25 +215,33 @@ bool writeRegistryFiles (const File& folder, const std::vector<RegistryFile>& fi
     return true;
 }
 
-/** Commits the change of a checkout made with gh, pushes it to the fork and opens the pull request. Returns its address. */
+/** Commits and pushes the change and opens the pull request. Returns its address. */
 CliOutcome<String> openPullRequest (const RegistryCheckout& checkout, const String& title, const String& body)
 {
     const CliStep step ("Opening the pull request");
 
+    // The cached clone's origin may belong to another account.
+    StringArray push { "push", "--quiet" };
+    if (! checkout.isOwner)
+        push.add ("--force");
+    push.add (checkout.remote);
+    push.add (checkout.branch);
+
     for (const auto& step : { StringArray { "add", "--all" },
                               StringArray { "commit", "--quiet", "--message", title.toRawUTF8() },
-                              StringArray { "push", "--quiet", "--force", "origin", checkout.branch.toRawUTF8() } })
+                              push })
     {
         StringArray command { "-C", checkout.folder.getFullPathName().toRawUTF8() };
         command.addArray (step);
 
         if (const auto done = runCliGit (command); done.failed())
-            return makeError (CliErrorCode::network, "can't push the change to the fork of the registry: " + done.getErrorMessage());
+            return makeError (CliErrorCode::network, "can't push the change to " + checkout.remote + ": " + done.getErrorMessage());
     }
 
-    const auto created = runGh ({ "pr", "create", "--repo", checkout.upstream, "--head", checkout.login + ":" + checkout.branch, "--title", title, "--body", body });
+    const auto head = checkout.isOwner ? checkout.branch : checkout.login + ":" + checkout.branch;
+    const auto created = runGh ({ "pr", "create", "--repo", checkout.upstream, "--head", head, "--title", title, "--body", body });
     if (created.failed())
-        return makeError (CliErrorCode::network, "the change is pushed to the branch " + checkout.branch + " of the fork, but the pull request can't be opened: " + created.getErrorMessage());
+        return makeError (CliErrorCode::network, "the change is pushed to the branch " + checkout.branch + " of " + checkout.remote + ", but the pull request can't be opened: " + created.getErrorMessage());
 
     const auto lines = StringArray::fromLines (created.getReference().trim());
     return lines[lines.size() - 1];

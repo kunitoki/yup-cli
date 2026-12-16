@@ -232,10 +232,11 @@ registry is never written again.
 A pull request is not a publication: the registry checks it and builds the
 module, then one of its maintainers approves it, for every version.
 
-Both commands open the pull request with `gh`, the command of GitHub: they fork
-the repository the index of the registry names, clone the fork in
-`YUP_HOME/cache/publish`, commit the change on a branch made from the registry
-as it is, push it and run `gh pr create`. `YUP_GH` is the `gh` to run.
+Both commands use `gh` to look up your account on the registry's GitHub host.
+If you own the repository, they push a new branch there without force-pushing.
+Otherwise they fork the repository and push the branch to your fork. Both paths
+use a clone in `YUP_HOME/cache/publish` and run `gh pr create` to open the pull
+request. `YUP_GH` is the `gh` to run.
 
 Setting the host alone does not change the token. To use a token with permission
 to fork the registry without changing `GH_TOKEN` in your shell:
