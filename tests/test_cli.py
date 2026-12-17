@@ -2483,6 +2483,58 @@ class TestAuthoring(RegistryWorkspace):
         assert validated["verified"] == ["beta_delay 0.1.0"]
         assert validated["change"]["reasons"][:2] == ["a new vendor: beta", "a new module: beta_delay"]
 
+    def test_module_tests_run_in_isolation(self):
+        self.write("releases/CMakeLists.txt", """project (yup)
+add_library (yup_gui INTERFACE)
+add_library (yup::yup_gui ALIAS yup_gui)
+add_library (widgets INTERFACE)
+set_property (TARGET widgets PROPERTY YUP_MODULE_DEPENDENCIES yup::yup_gui)
+function (yup_add_module folder)
+    get_filename_component (name "${folder}" NAME)
+    add_library (${name} INTERFACE)
+    if (name STREQUAL beta_widgets)
+        set_property (TARGET ${name} PROPERTY YUP_MODULE_DEPENDENCIES widgets)
+    elseif (name STREQUAL beta_gui)
+        set_property (TARGET ${name} PROPERTY YUP_MODULE_DEPENDENCIES yup_gui)
+    endif()
+endfunction()
+function (yup_standalone_app)
+    cmake_parse_arguments (APP "" "TARGET_CONSOLE;MODULES" "" ${ARGN})
+    if (APP_MODULES STREQUAL beta_delay)
+        if (NOT APP_TARGET_CONSOLE)
+            message (FATAL_ERROR "Expected a console test")
+        endif()
+    elseif (APP_TARGET_CONSOLE)
+        message (FATAL_ERROR "Expected a GUI test")
+    endif()
+    add_executable (${YUP_PROJECT_NAME})
+    target_include_directories (${YUP_PROJECT_NAME} PRIVATE "${MODULE_DIR}/..")
+endfunction()
+""")
+        self.commit(self.releases, "test framework")
+        self.git(self.releases, "tag", "v10.0.1")
+        for name in ("beta_delay", "beta_gui", "beta_widgets"):
+            self.tool("module", "new", name, "--dir", "market/hosted", "--yup", ">=10.0")
+            self.write(f"market/hosted/{name}/{name}.h", declaration(name, "beta", "0.1.0", "yup_core"))
+            assert self.tool("test", f"market/hosted/{name}")["data"]["module"] == name
+        folder = "market/hosted/beta_delay"
+        self.write(f"{folder}/tests/main.cpp", "int main() { return 1; }\n")
+        before = tree_hash(self.root / folder)
+        assert self.tool("test", folder, exit_code=9)["error"]["message"] == "the tests failed"
+        assert tree_hash(self.root / folder) == before
+
+    def test_publish_in_place_only_writes_registry_files(self):
+        self.tool("module", "new", "beta_delay", "--dir", "market/hosted", "--yup", ">=9.0")
+        self.write("market/hosted/beta_delay/tests/main.cpp", "int main() { return 0; }\n")
+        module = self.market / "hosted/beta_delay"
+        before = tree_hash(module)
+        args = ["publish", "market/hosted/beta_delay", "--hosted", "--registry-dir", "market", "--owner", "stranger"]
+        for extra in (["--dry-run"], []):
+            data = self.tool(*args, *extra)["data"]
+            assert all(file["path"].startswith("registry/") for file in data["files"])
+            assert tree_hash(module) == before
+        assert f"treeHash: {before}" in self.read("registry/modules/beta_delay/versions/0.1.0.yaml")
+
     def test_publish_refuses_a_module_that_is_not_ready(self):
         self.tool("module", "new", "acme_filter", "--license", "MIT")
         error = self.tool("publish", "acme_filter", "--hosted", "--registry-dir", "market", exit_code=12)["error"]

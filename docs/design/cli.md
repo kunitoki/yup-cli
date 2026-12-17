@@ -229,6 +229,11 @@ the sources are the commit of the module folder, which has to be committed and
 pushed to a remote `origin` reachable over https. A version that is in the
 registry is never written again.
 
+From a registry checkout, `yup module new acme_delay --dir hosted` creates a
+module in place. `yup publish hosted/acme_delay --hosted --registry-dir .`
+writes only its registry entries, leaving the module intact. Supply `--owner`
+for a new vendor. Include both directories in the pull request.
+
 A pull request is not a publication: the registry checks it and builds the
 module, then one of its maintainers approves it, for every version.
 
@@ -260,7 +265,7 @@ never needs them: `cmake` on its own builds it.
 | `yup configure` | Runs `sync --locked`, then configures into `build/<platform>`. `--platform`, `--generator`, `--config`, and CMake arguments after `--`. |
 | `yup build` | Builds. `--config <name>`, `--target <name>`, and arguments of the build tool after `--`. Configures first when needed. |
 | `yup run [<target>]` | Builds a program of the project and runs it, with its arguments after `--`. |
-| `yup test` | Builds and runs the tests, with CTest arguments after `--`. |
+| `yup test [<module-dir>]` | Tests the project, or builds a temporary consumer of one module using its YUP range. `tests/*.cpp` form one executable; without them it includes the module header in a smoke test. Direct and transitive `yup_gui` dependencies select `TARGET_CONSOLE OFF`. Tests provide `main()` in either mode. Pass CTest arguments after `--`. |
 | `yup clean` | Removes `build/`, or `build/<platform>` with `--platform`. `--all` also removes `.yup/`. `--dry-run`. |
 | `yup doctor` | Checks CMake, git, a compiler and the optional tools (Ninja, Xcode, Emscripten, the Android NDK, `gh`), and says how to get what is missing. |
 

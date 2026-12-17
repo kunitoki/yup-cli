@@ -465,11 +465,22 @@ CliResult runPublish (const CliContext& context)
         files.push_back ({ "registry/vendors/" + vendor + ".yaml", "name: " + quote (vendorName.isNotEmpty() ? vendorName : vendor) + "\nowners: " + toYamlList ({ owner.toRawUTF8() }) + "\n", {} });
     }
 
-    if (isHosted)
+    const auto destination = checkout.folder.getChildFile ("hosted").getChildFile (name);
+    const auto copySources = isHosted && (checkout.folder == File() || folder != destination);
+    if (copySources)
     {
-        if (const auto listed = listCliTreeFiles (folder); listed.wasOk())
-            for (const auto& [path, file] : listed.getReference())
-                files.push_back ({ "hosted/" + name + "/" + String::fromUTF8 (path.c_str()), {}, file });
+        // A different spelling of the same folder must never cause the author's sources to be deleted.
+        if (checkout.folder != File() && destination.exists()
+            && (folder.isAChildOf (destination) || destination.isAChildOf (folder)
+                || destination.isSymbolicLink() || folder.getFileIdentifier() == destination.getFileIdentifier()))
+            return CliResult::fail (CliErrorCode::usage, "can't safely replace " + destination.getFullPathName());
+
+        const auto listed = listCliTreeFiles (folder);
+        if (listed.failed())
+            return CliResult::fail (CliErrorCode::internal, listed.getErrorMessage());
+
+        for (const auto& [path, file] : listed.getReference())
+            files.push_back ({ "hosted/" + name + "/" + String::fromUTF8 (path.c_str()), {}, file });
     }
 
     DynamicObject::Ptr data = new DynamicObject();
@@ -482,8 +493,8 @@ CliResult runPublish (const CliContext& context)
     if (! isDryRun)
     {
         // The sources of the version replace the ones of the version before it
-        if (isHosted)
-            deleteCliFolder (checkout.folder.getChildFile ("hosted").getChildFile (name));
+        if (copySources && destination.exists() && ! deleteCliFolder (destination))
+            return CliResult::fail (CliErrorCode::internal, "can't replace " + destination.getFullPathName());
 
         if (! writeRegistryFiles (checkout.folder, files))
             return CliResult::fail (CliErrorCode::internal, "can't write in " + checkout.folder.getFullPathName());

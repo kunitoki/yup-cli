@@ -360,6 +360,46 @@ macro (yup_bootstrap_dependencies)
     unset (_yup_bootstrap_cmake_files)
 endmacro()
 
+# Whether a module brings in yup_gui, directly or through another module.
+function (yup_module_requires_gui module output)
+    set (pending "${module}")
+    set (visited "")
+    while (NOT "${pending}" STREQUAL "")
+        list (POP_FRONT pending current)
+        if (NOT TARGET "${current}" OR current IN_LIST visited)
+            continue()
+        endif()
+        list (APPEND visited "${current}")
+        get_target_property (name "${current}" NAME)
+        if (name STREQUAL "yup_gui")
+            set (${output} ON PARENT_SCOPE)
+            return()
+        endif()
+        get_property (dependencies TARGET "${current}" PROPERTY YUP_MODULE_DEPENDENCIES)
+        list (APPEND pending ${dependencies})
+    endwhile()
+    set (${output} OFF PARENT_SCOPE)
+endfunction()
+
+# The module tests provide an ordinary main(), including for Windows GUI targets.
+function (yup_module_test_target target module)
+    yup_module_requires_gui ("${module}" gui)
+    set (console ON)
+    if (gui)
+        set (console OFF)
+    endif()
+
+    yup_standalone_app (
+        TARGET_NAME ${target}
+        TARGET_VERSION ${YUP_PROJECT_VERSION}
+        TARGET_CONSOLE ${console}
+        MODULES ${module})
+
+    if (gui AND MSVC)
+        target_link_options (${target} PRIVATE /ENTRY:mainCRTStartup)
+    endif()
+endfunction()
+
 #==============================================================================
 # Read the lock, and set the variables of the project
 

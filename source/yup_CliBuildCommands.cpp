@@ -21,6 +21,8 @@
 
 #include "yup_CliCommand.h"
 #include "yup_CliGit.h"
+#include "yup_CliManifestEditor.h"
+#include "yup_CliModuleCheck.h"
 #include "yup_CliProject.h"
 
 #include <algorithm>
@@ -465,6 +467,51 @@ CliResult runRun (const CliContext& context)
     return result;
 }
 
+CliOutcome<Build> openModuleTest (const File& module, const File& root, const CliContext& context, const BuildOptions& options)
+{
+    const auto manifest = readCliProjectManifest (module);
+    if (manifest.failed())
+        return *manifest.error;
+
+    const auto name = module.getFileName();
+    if (! manifest.value->isModule() || ! isCliModuleName (name))
+        return makeError (CliErrorCode::usage, module.getFullPathName() + " is not a module folder");
+
+    String project;
+    project << "manifest: 1\nproject:\n  name: ModuleTests\n  version: 0.1.0\nyup:\n  version: "
+            << CliManifestEditor::quoteYaml (manifest.value->framework.range)
+            << "\ndependencies:\n  " << name << ":\n    path: " << CliManifestEditor::quoteYaml (module.getFullPathName().replaceCharacter ('\\', '/')) << "\n";
+
+    const auto cmake = R"(cmake_minimum_required (VERSION 3.31)
+include (cmake/yup_bootstrap.cmake)
+project (${YUP_PROJECT_NAME} VERSION ${YUP_PROJECT_VERSION})
+yup_bootstrap_dependencies()
+enable_testing()
+yup_module_test_target (${YUP_PROJECT_NAME} ${YUP_PROJECT_MODULES})
+file (GLOB tests "${MODULE_DIR}/tests/*.cpp")
+if (tests)
+    set_source_files_properties (${tests} PROPERTIES HEADER_FILE_ONLY OFF)
+    target_sources (${YUP_PROJECT_NAME} PRIVATE ${tests})
+else()
+    target_sources (${YUP_PROJECT_NAME} PRIVATE main.cpp)
+endif()
+add_test (NAME ${YUP_PROJECT_MODULES} COMMAND ${YUP_PROJECT_NAME})
+)";
+
+    if (! root.createDirectory().wasOk()
+        || ! root.getChildFile ("yup.yaml").replaceWithText (project)
+        || ! root.getChildFile ("CMakeLists.txt").replaceWithText (cmake)
+        || ! root.getChildFile ("main.cpp").replaceWithText ("#include <" + name + "/" + name + ".h>\nint main() { return 0; }\n"))
+        return makeError (CliErrorCode::internal, "can't write the test project in " + root.getFullPathName());
+
+    CliSyncOptions sync;
+    sync.isOffline = context.options.offline;
+    if (const auto synced = syncCliProject (root, sync); synced.failed())
+        return *synced.error;
+
+    return Build { root, root.getChildFile ("build").getChildFile (options.platform.isNotEmpty() ? options.platform : getHostPlatform()), context.options };
+}
+
 CliResult runTest (const CliContext& context)
 {
     auto arguments = context.arguments;
@@ -473,14 +520,18 @@ CliResult runTest (const CliContext& context)
     if (options.failed())
         return CliResult::fail (*options.error);
 
-    if (arguments.size() > 0 || options.value->target.isNotEmpty())
-        return CliResult::fail (CliErrorCode::usage, "yup test takes options, and the arguments of CTest after --", "run 'yup help test'");
+    if (arguments.size() > 1 || options.value->target.isNotEmpty())
+        return CliResult::fail (CliErrorCode::usage, "yup test takes one optional module folder, and the arguments of CTest after --", "run 'yup help test'");
 
-    const auto build = openBuild (context, *options.value);
+    const auto isModule = arguments.size() == 1;
+    const auto module = isModule ? File::getCurrentWorkingDirectory().getChildFile (arguments[0].text) : File();
+    CliScopedFolder temporary { isModule ? CliScopedFolder::makeTemporary ("yup_test") : File() };
+    const auto build = isModule ? openModuleTest (module, temporary.folder, context, *options.value) : openBuild (context, *options.value);
     if (build.failed())
         return CliResult::fail (*build.error);
 
-    if (const auto error = configureWhenNeeded (*build.value, *options.value))
+    if (const auto error = isModule ? configure (*build.value, *options.value, { ("-DMODULE_DIR=" + module.getFullPathName()).toRawUTF8() })
+                                    : configureWhenNeeded (*build.value, *options.value))
         return CliResult::fail (*error);
 
     if (const auto error = buildTarget (*build.value, *options.value, {}, {}))
@@ -504,6 +555,9 @@ CliResult runTest (const CliContext& context)
 
     if (const auto error = runTool (*build.value, command, "the tests failed"))
         return CliResult::fail (*error);
+
+    if (isModule)
+        return CliResult::ok (makeCliObject ({ { "module", module.getFileName() }, { "config", config } }), "The tests pass");
 
     return CliResult::ok (makeCliObject ({ { "build", build.value->folder.getFullPathName() }, { "config", config } }), "The tests pass");
 }
@@ -587,7 +641,7 @@ CliCommand makeCliRunCommand()
 
 CliCommand makeCliTestCommand()
 {
-    return { "test", "[-- <ctest arguments>]", "Builds the project and runs its tests with CTest",
+    return { "test", "[<module-dir>] [-- <ctest arguments>]", "Builds and tests the project or an individual module with CTest",
              withOptions ({ { "--config", "<name>", "The configuration to build and test: Debug otherwise" } }),
              runTest };
 }
